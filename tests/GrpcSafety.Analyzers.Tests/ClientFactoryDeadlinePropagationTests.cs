@@ -53,6 +53,7 @@ public sealed class ClientFactoryDeadlinePropagationTests
     [InlineData(
         "services.AddGrpcClient<Greeter.GreeterClient>().ConfigureChannel(options => options.MaxRetryAttempts = 3);")]
     [InlineData("IHttpClientBuilder builder = services.AddGrpcClient<Greeter.GreeterClient>();")]
+    [InlineData("services.AddGrpcClient<Greeter.GreeterClient>(); new System.Collections.Generic.HashSet<Type>().Add(typeof(Greeter.GreeterClient));")]
     [InlineData(
         "services.AddGrpcClient<Greeter.GreeterClient>(); services.AddGrpcClient<OtherGreeter.OtherGreeterClient>().EnableCallContextPropagation();")]
     [InlineData(

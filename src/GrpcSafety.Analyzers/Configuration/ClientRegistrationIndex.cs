@@ -29,6 +29,26 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
     private readonly INamedTypeSymbol? _factoryOptions = symbols.Compilation.GetTypeByMetadataName(
         "Grpc.Net.ClientFactory.GrpcClientFactoryOptions");
 
+    private readonly INamedTypeSymbol? _services = symbols.Compilation.GetTypeByMetadataName(
+        "Microsoft.Extensions.DependencyInjection.IServiceCollection"
+    );
+    private readonly INamedTypeSymbol? _serviceDescriptor =
+        symbols.Compilation.GetTypeByMetadataName(
+            "Microsoft.Extensions.DependencyInjection.ServiceDescriptor"
+        );
+    private readonly INamedTypeSymbol? _serviceExtensions =
+        symbols.Compilation.GetTypeByMetadataName(
+            "Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions"
+        );
+    private readonly INamedTypeSymbol? _descriptorExtensions =
+        symbols.Compilation.GetTypeByMetadataName(
+            "Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions"
+        );
+    private readonly INamedTypeSymbol? _optionsExtensions =
+        symbols.Compilation.GetTypeByMetadataName(
+            "Microsoft.Extensions.DependencyInjection.OptionsServiceCollectionExtensions"
+        );
+
     private readonly LocalValueResolver _locals = new(symbols.Compilation);
 
     public ClientConfiguration Resolve(INamedTypeSymbol client, CancellationToken cancellationToken)
@@ -204,14 +224,42 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
 
     private bool IsConflictingRegistration(IInvocationOperation invocation, INamedTypeSymbol client)
     {
-        var method = invocation.TargetMethod;
-        return (method.Name is "AddSingleton" or "AddScoped" or "AddTransient" or "TryAddSingleton" or "TryAddScoped"
-                    or "TryAddTransient"
-                    or "Add" or "TryAdd" or "TryAddEnumerable" or "Replace" or "RemoveAll"
-                && (method.TypeArguments.Any(type => SymbolEqualityComparer.Default.Equals(type, client))
-                    || invocation.Arguments.Any(argument => MentionsClient(argument.Value, client))))
-               || (method.Name is "Configure" or "ConfigureAll" or "PostConfigure" or "PostConfigureAll"
-                   && method.TypeArguments.Any(type => GrpcSymbols.Is(type, _factoryOptions)));
+        var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
+        if (method.Name is "Configure" or "ConfigureAll" or "PostConfigure" or "PostConfigureAll")
+            return GrpcSymbols.Is(method.ContainingType, _optionsExtensions)
+                && invocation.TargetMethod.TypeArguments.Any(type =>
+                    GrpcSymbols.Is(type, _factoryOptions)
+                );
+
+        var changesServices = method.Name switch
+        {
+            "AddSingleton" or "AddScoped" or "AddTransient" => GrpcSymbols.Is(
+                method.ContainingType,
+                _serviceExtensions
+            ),
+            "TryAddSingleton"
+            or "TryAddScoped"
+            or "TryAddTransient"
+            or "TryAdd"
+            or "TryAddEnumerable"
+            or "Replace"
+            or "RemoveAll" => GrpcSymbols.Is(method.ContainingType, _descriptorExtensions),
+            "Add" => method.Parameters.Length == 1
+                && GrpcSymbols.Is(method.Parameters[0].Type, _serviceDescriptor)
+                && DeadlineResolver.Unwrap(invocation.Instance)?.Type is INamedTypeSymbol receiver
+                && (
+                    GrpcSymbols.Is(receiver, _services)
+                    || receiver.AllInterfaces.Any(type => GrpcSymbols.Is(type, _services))
+                ),
+            _ => false,
+        };
+
+        return changesServices
+            && (
+                invocation.TargetMethod.TypeArguments.Any(type =>
+                    SymbolEqualityComparer.Default.Equals(type, client)
+                ) || invocation.Arguments.Any(argument => MentionsClient(argument.Value, client))
+            );
     }
 
     private static bool MentionsClient(IOperation operation, INamedTypeSymbol client, int depth = 0)
