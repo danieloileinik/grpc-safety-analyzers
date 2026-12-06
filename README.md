@@ -1,46 +1,51 @@
 # GrpcSafety.Analyzers
 
-A Roslyn analyzer for C# gRPC clients. It reports missing deadlines, lost parent
-RPC deadlines, and retry or hedging policies without a time limit or sufficient
-evidence of RPC idempotency. It runs during compilation; no server is required.
+Roslyn analyzer for C# gRPC clients. It detects missing or invalid deadlines,
+lost parent cancellation, and retry or hedging policies that can repeat an RPC
+without a time limit or confirmed idempotency.
 
-A **deadline** limits how long a call can take. **Deadline propagation** passes
-an incoming RPC's deadline to outgoing calls. A deadline on a retried call limits
-the total time for all attempts.
+## Demo
+
+From the repository root, use the .NET 10 SDK to build the
+[demo](examples/GrpcSafety.Demo). The first build shows GRPC001 through GRPC006.
+The second builds the corrected examples. Both builds work without a gRPC server.
+
+```sh
+dotnet build examples/GrpcSafety.Demo
+dotnet build examples/GrpcSafety.Demo -p:ShowFixedExamples=true
+```
+
+Run `bash examples/GrpcSafety.Demo/verify-package.sh` to check both variants
+with a fresh NuGet package.
 
 ## Rules
 
-| Rule    | Reports when                                                                                                 | Fix                                                   |
-|---------|--------------------------------------------------------------------------------------------------------------|-------------------------------------------------------|
-| GRPC001 | A call has no deadline and its resolved client setup supplies none.                                          | Set a deadline.                                       |
-| GRPC002 | An outgoing call inside an RPC handler neither inherits the parent deadline nor has its own finite deadline. | Pass `context.Deadline` or set a finite deadline.     |
-| GRPC003 | Retry or hedging permits multiple attempts and RPC idempotency is not established by its name or contract.   | Confirm and declare idempotency, or disable retries.   |
-| GRPC004 | Retry or hedging permits multiple attempts without a deadline for the whole call.                            | Set an overall deadline.                              |
+| Rule | Reports when | Fix |
+| --- | --- | --- |
+| GRPC001 | A call has no deadline. | Set a deadline. |
+| GRPC002 | A child RPC has no inherited or explicit deadline. | Pass `context.Deadline` or set a finite deadline. |
+| GRPC003 | Retry or hedging can repeat an RPC whose idempotency is unconfirmed. | Confirm and declare idempotency, or disable repetition. |
+| GRPC004 | Retry or hedging can make multiple attempts without an overall deadline. | Set a deadline for the whole call. |
+| GRPC005 | A child RPC has an empty cancellation token and automatic propagation is disabled. | Pass `context.CancellationToken`. |
+| GRPC006 | The deadline uses a local or unspecified `DateTime` that gRPC rejects. | Use a UTC value. |
 
-GRPC003 points to `MethodConfig`. The other rules point to calls. Each call gets
-at most one warning, in priority order **GRPC002 > GRPC004 > GRPC001**. GRPC003
-can appear alongside a call warning.
-
-Deadline rules require confirmed evidence of missing protection. GRPC003 warns
-about potential risk when a confirmed retry or hedging policy can repeat an RPC
-whose idempotency is not established. Unresolved retry policies produce no retry
-warning. **No warning does not prove a call is protected**; analysis can miss
-problems.
+Call protection warnings follow this priority
+**GRPC006 > GRPC002 > GRPC005 > GRPC004 > GRPC001**. GRPC003 can appear alongside
+them. The analyzer may stay silent when client setup or call arguments are
+unresolved.
 
 ## Install the preview
 
-Current version: **0.1.0-alpha.4**. These steps build a local package from a
-checkout of this repository. Use the .NET 10 SDK selected by `global.json`.
-The analyzer uses Roslyn 4.14; .NET 10 is the verified compiler host.
-
-From the repository root:
+Build version **0.1.0-alpha.4** with the .NET 10 SDK selected by `global.json`.
+The package uses Roslyn 4.14.
 
 ```sh
 dotnet pack src/GrpcSafety.Analyzers/GrpcSafety.Analyzers.csproj \
   --configuration Release --output artifacts/packages
 ```
 
-In your gRPC client project's `.csproj`, add:
+Add the package to your gRPC client project's `.csproj` alongside its existing
+gRPC references.
 
 ```xml
 <ItemGroup>
@@ -50,8 +55,7 @@ In your gRPC client project's `.csproj`, add:
 </ItemGroup>
 ```
 
-Keep your existing gRPC and generated-client references. Restore and build from
-this repository's root, replacing the client project path:
+From the repository root, restore and build the client project.
 
 ```sh
 dotnet restore /path/to/Client.csproj \
@@ -61,7 +65,8 @@ dotnet build /path/to/Client.csproj --no-restore
 
 ## Configure warnings
 
-All rules default to Warning. Add these settings to your `.editorconfig`:
+Rules default to `warning`. Use `error` to fail the build or `none` to disable
+a rule. Diagnostic priority applies before these settings.
 
 ```editorconfig
 [*.cs]
@@ -69,28 +74,21 @@ dotnet_diagnostic.GRPC001.severity = warning
 dotnet_diagnostic.GRPC002.severity = warning
 dotnet_diagnostic.GRPC003.severity = warning
 dotnet_diagnostic.GRPC004.severity = warning
+dotnet_diagnostic.GRPC005.severity = warning
+dotnet_diagnostic.GRPC006.severity = warning
 grpc_safety.strict = false
 ```
 
-Use `error` to fail the build or `none` to disable a rule. Disabling GRPC002 or
-GRPC004 does not reveal a lower-priority warning suppressed at the same call.
-
-### Strict mode
-
-By default, an unresolved client registration produces no deadline warning.
-`grpc_safety.strict = true` assumes that such a client has no central deadline
-mechanism. A call without an explicit deadline then produces GRPC002 inside an
-RPC handler or GRPC001 elsewhere.
-
-Strict mode can warn when protection is configured in another project. It does
-not turn unknown deadlines, retry policies, callbacks, or interceptors into
-confirmed violations.
+`grpc_safety.strict = true` assumes clients with unresolved registrations lack
+central deadline protection. An omitted deadline then triggers GRPC002 inside an
+RPC handler or GRPC001 elsewhere. This can flag clients configured in another
+project. GRPC005 still requires a resolved setup.
 
 ## Deadline examples
 
-The examples use generated `Greeter.GreeterClient`, `HelloRequest`, and
+The snippets use generated `Greeter.GreeterClient`, `HelloRequest`, and
 `HelloReply` types. Import their namespace, `System`, `Grpc.Core`, and
-`Grpc.Net.Client`; handler examples also need `System.Threading.Tasks`.
+`Grpc.Net.Client`. Handler examples also use `System.Threading.Tasks`.
 
 ### GRPC001: no deadline
 
@@ -100,24 +98,18 @@ Greeter.GreeterClient client = new Greeter.GreeterClient(channel);
 client.SayHello(new HelloRequest()); // GRPC001
 ```
 
-Set a deadline when making the call:
+Set an explicit deadline. The analyzer leaves `DateTime.UtcNow.AddSeconds(5)`
+unresolved and can verify constant `DateTime` constructors and supported
+expressions based on `context.Deadline`.
 
 ```csharp
 client.SayHello(new HelloRequest(), deadline: DateTime.UtcNow.AddSeconds(5));
 ```
 
-This supplies a runtime deadline. The preview treats `DateTime.UtcNow.AddSeconds(5)`
-as `Unknown`, so it stops warning but does not verify that value. It can resolve
-finite constant-argument `DateTime` constructors and supported expressions based
-on a handler's `context.Deadline`.
-
-An omitted deadline, `null`, or `DateTime.MaxValue` counts as no deadline. Empty
-`CallOptions` also provide none. Deadlines passed through `CallOptions` and
-`.WithDeadline(...)` are supported; `WithDeadline` replaces the previous value.
+Omitted deadlines, `null`, `DateTime.MaxValue`, and empty `CallOptions` count
+as missing. `WithDeadline` replaces the previous value in `CallOptions`.
 
 ### GRPC002: missing deadline propagation
-
-This handler makes an outgoing call without carrying over the incoming deadline:
 
 ```csharp
 public sealed class ForwardingService : Greeter.GreeterBase
@@ -132,14 +124,16 @@ public sealed class ForwardingService : Greeter.GreeterBase
 }
 ```
 
-Pass the parent deadline:
+Pass the parent deadline or set a finite deadline of your own. The IDE fix
+passes `context.Deadline` directly or uses `WithDeadline` on existing options.
 
 ```csharp
 client.SayHello(request, deadline: context.Deadline);
 ```
 
-For a constructor-injected client, you can configure deadline propagation with
-`Microsoft.Extensions.DependencyInjection`:
+For constructor-injected clients, `EnableCallContextPropagation()` forwards both
+the deadline and cancellation token. Use `Grpc.AspNetCore.Server.ClientFactory`
+and import `Microsoft.Extensions.DependencyInjection`.
 
 ```csharp
 services.AddGrpcClient<Greeter.GreeterClient>(options =>
@@ -147,44 +141,55 @@ services.AddGrpcClient<Greeter.GreeterClient>(options =>
     .EnableCallContextPropagation();
 ```
 
-GRPC002 checks generated service RPC overrides, including nested lambdas and
-local functions. Separate helper methods and other application layers are outside
-its scope. A resolvable finite deadline of the call's own also satisfies the rule.
+### GRPC005: missing parent cancellation
+
+Pass the parent's token so the child call stops if the parent is cancelled
+before its deadline.
+
+```csharp
+await client.SayHelloAsync(request,
+    deadline: context.Deadline,
+    cancellationToken: context.CancellationToken);
+```
+
+GRPC005 recognizes omitted tokens, `default`, and `CancellationToken.None`.
+The IDE fix adds the parent token directly or uses `WithCancellationToken`.
+
+### GRPC006: invalid deadline kind
+
+gRPC expects UTC. `DateTime.Now` and `DateTime.Today` use local time, and
+constructors without a kind produce unspecified values. `DateTime.MinValue`
+and `DateTime.MaxValue` are special values.
+
+```csharp
+client.SayHello(request, deadline: DateTime.Now.AddSeconds(5));    // GRPC006
+client.SayHello(request, deadline: DateTime.UtcNow.AddSeconds(5));
+```
+
+The IDE fix can replace `Now` with `UtcNow` in inline relative deadlines. For a
+calendar date, convert the value from its intended time zone to UTC.
 
 ## Retry and hedging examples
 
-Retries repeat failed calls; hedging can run overlapping attempts. Both need a
-total time limit and a service contract that permits repetition.
-
 ### GRPC003: potentially unsafe retries
 
-GRPC003 first estimates potential idempotency from the RPC name using
-case-sensitive prefixes:
+Explicit `idempotency_level` takes precedence over the case-sensitive RPC name.
 
-| RPC name starts with | Inferred behavior |
-|----------------------|-------------------|
+| Name starts with | Inferred behavior without a declaration |
+| --- | --- |
 | `Get`, `List`, `Find` | Presumed safe to repeat. |
 | `Create`, `Delete`, `Increment`, `Charge`, `Append` | Potentially unsafe to repeat. |
-| Any other prefix | Idempotency must be established by the `.proto` contract. |
+| Any other prefix | Idempotency is unconfirmed. |
 
-For example, `GetOrder` is presumed safe, while `ChargeCard` and an undeclared
-`SayHello` produce a warning. An explicit `idempotency_level` takes precedence
-over the name: `IDEMPOTENT` or `NO_SIDE_EFFECTS` prevents GRPC003 even for
-`ChargeCard`; `IDEMPOTENCY_UNKNOWN` produces a warning even for `GetOrder`.
-These are estimates of possible risk, not proof that an RPC implementation is
-safe or faulty.
-
-When repetition may be unsafe or idempotency remains unconfirmed, the default
-Warning message is:
+`IDEMPOTENT` and `NO_SIDE_EFFECTS` suppress GRPC003. `IDEMPOTENCY_UNKNOWN`
+triggers it even for names such as `GetOrder`.
 
 ```text
 GRPC003: Retry may be unsafe because RPC idempotency is not guaranteed.
 ```
 
-For an explicit service/method selector, name-based analysis works without
-`.proto` files. Add the contract to `AdditionalFiles` so declarations can override
-the name and service-only selectors can enumerate their RPCs. A `Protobuf` item
-used for code generation does not automatically supply it to the analyzer:
+Add `.proto` contracts to `AdditionalFiles` so the analyzer can read declarations
+and enumerate service methods. Code generation uses the separate `Protobuf` item.
 
 ```xml
 <ItemGroup>
@@ -192,7 +197,7 @@ used for code generation does not automatically supply it to the analyzer:
 </ItemGroup>
 ```
 
-For example, this contract has no idempotency declaration:
+This contract leaves `SayHello` idempotency undeclared.
 
 ```protobuf
 syntax = "proto3";
@@ -204,9 +209,8 @@ service Greeter {
 }
 ```
 
-With this contract and generated client source in the client project, the
-following configuration and call produce GRPC003 and GRPC004. Also import
-`Grpc.Net.Client.Configuration`:
+With the generated client in the current compilation, this example reports both
+GRPC003 and GRPC004. Import `Grpc.Net.Client.Configuration` for the policy types.
 
 ```csharp
 MethodConfig methodConfig = new MethodConfig // GRPC003
@@ -229,8 +233,7 @@ Greeter.GreeterClient client = new Greeter.GreeterClient(channel);
 client.SayHello(new HelloRequest()); // GRPC004
 ```
 
-If the service contract permits repeating the operation, declare it in the RPC
-block:
+Declare idempotency only when the service contract permits repeating the operation.
 
 ```protobuf
 rpc SayHello (HelloRequest) returns (HelloReply) {
@@ -238,76 +241,48 @@ rpc SayHello (HelloRequest) returns (HelloReply) {
 }
 ```
 
-`NO_SIDE_EFFECTS` is also accepted. Declare either value only when the service
-contract permits repeating the operation. A declaration prevents GRPC003; a
-deadline alone does not. The analyzer evaluates names and declarations without
-checking server behavior or request deduplication. If repetition is unsafe,
-disable retry or hedging.
+Selectors use the proto package and service name. A method-specific configuration
+takes precedence over a service configuration, which takes precedence over
+`MethodName.Default`. A specific configuration can override a broader retry
+policy even when it has no confirmed retry policy of its own.
 
-Selectors use the **proto package and service name**, regardless of
-`csharp_namespace`. A service-only selector checks its RPCs, excluding methods
-overridden by a more specific configuration. If the service cannot be resolved,
-idempotency remains unconfirmed and GRPC003 warns. For an explicit service/method
-selector, missing or unresolved contracts fall back to the method name.
-`MethodName.Default` is not checked by GRPC003 because the channel's complete
-method set is unknown.
+GRPC003 points to `MethodConfig` for explicit selectors and to the call for an
+effective default policy with a known RPC identity. Service selectors check the
+RPCs covered by the policy. The analyzer can fall back to the RPC name when the
+declaration is absent. An ambiguous or unreadable matching contract leaves
+idempotency unconfirmed.
 
 ### GRPC004: retries without an overall deadline
 
-The call above has no deadline for its combined attempts. Pass a deadline as in
-the GRPC001 example, inherit `context.Deadline` in a handler, or use configured
-deadline propagation. `HedgingPolicy` is checked the same way as `RetryPolicy`.
+Set a deadline that covers all attempts, including hedging, or inherit one in
+an RPC handler. The channel's `MaxRetryAttempts` defaults to 5. `null` removes
+the channel cap, and 1 limits the call to one attempt.
 
-Both retry rules account for `MaxRetryAttempts` on the channel: the default cap
-is 5, `null` removes the cap, and 1 prevents multiple attempts. With a cap of 1,
-a call without a deadline can still produce GRPC001 or GRPC002.
-
-A method-specific configuration overrides a service-wide configuration, which
-overrides `MethodName.Default`. A more specific configuration without a confirmed
-retry policy does not fall back to a broader retry policy.
-
-GRPC004 does not require `.proto` files. A default policy can apply directly to
-a known call. Specific policies require a resolvable RPC service and method name,
-as described below.
+Clients using `SuppressContextNotFoundErrors = true` need an explicit deadline
+in `BackgroundService.ExecuteAsync` or an `IHostedService` lifecycle method.
+Ordinary methods can run inside or outside an RPC context, so their context
+remains unresolved.
 
 ## Analysis limits
 
-- **Client setup:** supported forms are `GrpcChannel.ForAddress` with a constant
-  string address and literal channel options, and one unnamed `AddGrpcClient<T>`
-  registration in the current project. `ConfigureChannel` supports literal
-  `ServiceConfig`, `MethodConfig`, `RetryPolicy`, and `HedgingPolicy` initializers.
-- **Local values and DI:** stable client, channel, deadline, and `CallOptions`
-  aliases are supported, along with constructor-injected clients and readonly
-  fields assigned from those parameters. A local is stable when it is not
-  reassigned or passed by reference. Configuration objects can be inline literals
-  or stable literal locals with a single use; mutated, shared, or escaped
-  configurations remain `Unknown`.
-- **Unresolved setup:** runtime JSON configuration, factories/interceptors/callbacks
-  the analyzer cannot resolve, and named or duplicate registrations remain
-  `Unknown`, including in strict mode.
-- **RPC matching for GRPC004:** specific service/method selectors need generated
-  client bodies visible in the current compilation, or a literal
-  `Method<TRequest, TResponse>` passed to `CallInvoker`. If the client is supplied
-  only as a DLL, specific matching stays `Unknown`. A default policy still works
-  when there are no specific selectors that could override it.
-- **Proto parsing for GRPC003:** comments, packages, services, unary/streaming RPCs,
-  and idempotency options are supported. Unrelated RPC options do not override an
-  idempotency declaration. Unsupported or duplicate `idempotency_level` options
-  cannot establish idempotency and produce a warning. Unmatched or ambiguous
-  contracts, unsupported service options, and malformed or unreadable additional
-  proto files prevent declaration resolution. Explicit method selectors then
-  fall back to the RPC name; an unknown name still produces a warning.
-- **Scope:** generated client calls and the five standard `CallInvoker` methods
-  are analyzed. Generated call sites are excluded. `CancellationToken` checks and
-  code fixes are not included.
-
-Unknown retry evidence does not suppress a separately confirmed GRPC001 or
-GRPC002 violation. Validation against a corpus of public gRPC examples is still
-pending.
+- **Calls** include generated clients and standard `CallInvoker` methods.
+  Generated call sites are excluded. Parent propagation checks cover generated
+  service overrides, including nested lambdas and local functions.
+- **Client setup** supports constant string channel addresses with literal
+  options and one unnamed `AddGrpcClient<T>` registration in the current project.
+  Named or duplicate registrations, runtime JSON, and opaque factories,
+  interceptors, or callbacks remain unresolved.
+- **Value tracking** supports stable locals, constructor injection, and readonly
+  fields assigned from constructor parameters. Literal configuration locals must
+  have a single use. Reassignment, by-reference use, and escaping configurations
+  can leave evidence unresolved.
+- **RPC identity** comes from generated client source or a literal
+  `Method<TRequest, TResponse>`. For DLL-only clients, GRPC004 can still check a
+  default policy with no specific selectors. GRPC004 works without `.proto` files.
+- **Contracts** support proto2, proto3, and Editions 2023 and 2024. An incomplete
+  file with a known, unrelated package leaves the matching declaration available.
 
 ## Development
-
-Run the test suite from the repository root with the .NET 10 SDK:
 
 ```sh
 dotnet test GrpcSafety.Analyzers.slnx --configuration Release
