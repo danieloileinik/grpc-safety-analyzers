@@ -12,17 +12,23 @@ internal sealed class RetryPolicyResolver(GrpcSymbols symbols) : IRetryPolicyRes
 {
     private readonly GrpcMethodIdentityResolver _methods = new(symbols);
 
-    public RetrySafety Resolve(GrpcCall call,
+    public RetrySafety Resolve(
+        GrpcCall call,
         ClientConfiguration configuration,
-        IProtoContractResolver? protoContracts,
+        IProtoContractResolver protoContracts,
         ImmutableArray<AdditionalText> additionalFiles,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var channel = configuration.Retry;
-        if (channel is null) return RetrySafety.Unknown;
-        if (channel.MaxRetryAttempts is <= 1) return new RetrySafety(ProtectionState.Protected, false);
+        if (channel is null)
+            return RetrySafety.Unknown;
+        if (channel.MaxRetryAttempts is <= 1)
+            return new RetrySafety(ProtectionState.Protected, false);
 
-        var identity = channel.Methods.Any(method => method.Names.Any(name => name.Service is not null))
+        var identity = channel.Methods.Any(method =>
+            method.Names.Any(name => name.Service is not null)
+        )
             ? _methods.Resolve(call, cancellationToken)
             : null;
         MethodRetryConfiguration? selected = null;
@@ -32,25 +38,36 @@ internal sealed class RetryPolicyResolver(GrpcSymbols symbols) : IRetryPolicyRes
             cancellationToken.ThrowIfCancellationRequested();
             foreach (var name in method.Names)
             {
-                if (identity is null && name.Service is not null) return RetrySafety.Unknown;
+                if (identity is null && name.Service is not null)
+                    return RetrySafety.Unknown;
                 var match = Match(name, identity);
-                if (match <= specificity) continue;
+                if (match <= specificity)
+                    continue;
                 specificity = match;
                 selected = method;
             }
         }
 
-        if (selected?.Attempts is not > 1) return RetrySafety.Unknown;
-        var idempotency = identity is { } resolved && protoContracts is not null
+        if (selected?.Attempts is not > 1)
+            return RetrySafety.Unknown;
+        if (specificity == 0)
+            identity ??= _methods.Resolve(call, cancellationToken);
+        var idempotency = identity is { } resolved
             ? protoContracts.ResolveIdempotency(resolved, additionalFiles, cancellationToken)
             : ProtectionState.Unknown;
-        return new RetrySafety(idempotency, true);
+        var defaultPolicyMethod =
+            specificity == 0 && idempotency != ProtectionState.Protected ? identity : null;
+        return new RetrySafety(idempotency, true, defaultPolicyMethod);
     }
 
     private static int Match(MethodNamePattern name, ProtoMethodIdentity? identity)
     {
-        if (name.Service is null) return 0;
-        if (identity is not { } method || name.Service != method.Service) return -1;
-        return name.Method is null ? 1 : name.Method == method.Method ? 2 : -1;
+        if (name.Service is null)
+            return 0;
+        if (identity is not { } method || name.Service != method.Service)
+            return -1;
+        return name.Method is null ? 1
+            : name.Method == method.Method ? 2
+            : -1;
     }
 }

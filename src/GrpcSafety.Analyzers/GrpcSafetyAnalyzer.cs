@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using GrpcSafety.Analyzers.Analysis;
 using GrpcSafety.Analyzers.Configuration;
+using GrpcSafety.Analyzers.Protobuf;
 using GrpcSafety.Analyzers.Semantics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -25,8 +26,20 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                 return;
 
             var recognizer = new GrpcCallRecognizer(symbols);
-            var pipeline = new CallAnalysisPipeline(symbols, start.Options.AdditionalFiles);
-            var retryConfigurations = new RetryConfigurationAnalyzer(symbols, start.Options.AdditionalFiles);
+            var registrations = new ClientRegistrationIndex(symbols);
+            var contracts = new ProtoContractResolver();
+            var pipeline = new CallAnalysisPipeline(
+                symbols,
+                start.Options.AdditionalFiles,
+                registrations,
+                contracts
+            );
+            var retryConfigurations = new RetryConfigurationAnalyzer(
+                symbols,
+                start.Options.AdditionalFiles,
+                registrations,
+                contracts
+            );
             start.RegisterOperationAction(retryConfigurations.Analyze, OperationKind.Invocation);
             start.RegisterOperationAction(
                 operation =>
@@ -52,6 +65,15 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                     if (classification.Diagnostic is { } diagnostic)
                         operation.ReportDiagnostic(
                             Diagnostic.Create(diagnostic, classification.DiagnosticLocation ?? location)
+                        );
+
+                    if (classification.DefaultPolicyMethod is { } method)
+                        operation.ReportDiagnostic(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.UndeclaredIdempotencyAtCall,
+                                location,
+                                $"{method.Service}/{method.Method}"
+                            )
                         );
                 },
                 OperationKind.Invocation

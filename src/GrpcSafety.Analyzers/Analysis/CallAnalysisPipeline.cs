@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Threading;
 using GrpcSafety.Analyzers.Configuration;
+using GrpcSafety.Analyzers.Protobuf;
 using GrpcSafety.Analyzers.Semantics;
 using Microsoft.CodeAnalysis;
 
@@ -11,6 +12,7 @@ internal sealed class CallAnalysisPipeline
     private readonly ImmutableArray<AdditionalText> _additionalFiles;
     private readonly IClientConfigurationResolver _clientConfigurations;
     private readonly IRetryPolicyResolver _retryPolicies;
+    private readonly IProtoContractResolver _protoContracts;
     private readonly RpcHandlerRecognizer _handlers;
     private readonly LocalValueResolver _locals;
     private readonly CallArgumentResolver _arguments;
@@ -19,15 +21,18 @@ internal sealed class CallAnalysisPipeline
 
     public CallAnalysisPipeline(
         GrpcSymbols symbols,
-        ImmutableArray<AdditionalText> additionalFiles
+        ImmutableArray<AdditionalText> additionalFiles,
+        ClientRegistrationIndex? registrations = null,
+        IProtoContractResolver? protoContracts = null
     )
     {
         _additionalFiles = additionalFiles;
         _clientConfigurations = new ClientConfigurationResolver(
             symbols,
-            new ClientRegistrationIndex(symbols)
+            registrations ?? new ClientRegistrationIndex(symbols)
         );
         _retryPolicies = new RetryPolicyResolver(symbols);
+        _protoContracts = protoContracts ?? new ProtoContractResolver();
         _handlers = new RpcHandlerRecognizer(symbols);
         _locals = new LocalValueResolver(symbols.Compilation);
         _arguments = new CallArgumentResolver(symbols, _locals);
@@ -55,7 +60,7 @@ internal sealed class CallAnalysisPipeline
         var retry = _retryPolicies.Resolve(
             call,
             configuration,
-            null,
+            _protoContracts,
             _additionalFiles,
             cancellationToken
         );

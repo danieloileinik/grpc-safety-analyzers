@@ -6,6 +6,10 @@ namespace GrpcSafety.Analyzers;
 internal static class DiagnosticDescriptors
 {
     private const string Category = "GrpcSafety";
+    private const string IdempotencyTitle = "gRPC retries may be unsafe";
+    private const string IdempotencyDescription =
+        "Retry or hedging may repeat an RPC whose name or proto declaration does not establish idempotency.";
+
     public static readonly DiagnosticDescriptor MissingDeadline = Create(
         DiagnosticIds.MissingDeadline,
         "gRPC call has no deadline",
@@ -22,9 +26,16 @@ internal static class DiagnosticDescriptors
 
     public static readonly DiagnosticDescriptor UndeclaredIdempotency = Create(
         DiagnosticIds.UndeclaredIdempotency,
-        "gRPC retries may be unsafe",
+        IdempotencyTitle,
         "Retry may be unsafe because RPC idempotency is not guaranteed.",
-        "Retry or hedging may repeat an RPC whose name or proto declaration does not establish idempotency."
+        IdempotencyDescription
+    );
+
+    public static readonly DiagnosticDescriptor UndeclaredIdempotencyAtCall = Create(
+        DiagnosticIds.UndeclaredIdempotency,
+        IdempotencyTitle,
+        "Retry may be unsafe for RPC '{0}' because its idempotency is not guaranteed.",
+        IdempotencyDescription
     );
 
     public static readonly DiagnosticDescriptor RetryWithoutDeadline = Create(
@@ -53,6 +64,7 @@ internal static class DiagnosticDescriptors
         MissingDeadline,
         MissingDeadlinePropagation,
         UndeclaredIdempotency,
+        UndeclaredIdempotencyAtCall,
         RetryWithoutDeadline,
         MissingCancellationPropagation,
         InvalidDeadlineKind,

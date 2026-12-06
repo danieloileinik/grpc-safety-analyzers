@@ -13,7 +13,8 @@ internal interface IRetryPolicyResolver
     RetrySafety Resolve(
         GrpcCall call,
         ClientConfiguration configuration,
-        IProtoContractResolver? protoContracts,
+        IProtoContractResolver protoContracts,
         ImmutableArray<AdditionalText> additionalFiles,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken
+    );
 }

@@ -51,7 +51,8 @@ internal static class CallSafetyClassifier
             deadlinePropagation,
             retry.State,
             diagnostic,
-            invalidDeadline
+            invalidDeadline,
+            retry.DefaultPolicyMethod
         );
     }
 }
