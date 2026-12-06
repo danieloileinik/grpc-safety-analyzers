@@ -18,6 +18,7 @@ dotnet_diagnostic.GRPC002.severity = warning
 dotnet_diagnostic.GRPC003.severity = warning
 dotnet_diagnostic.GRPC004.severity = warning
 dotnet_diagnostic.GRPC005.severity = warning
+dotnet_diagnostic.GRPC006.severity = warning
 grpc_safety.strict = false
 
 # Release tracking starts when the first supported analyzer release is prepared.

@@ -11,7 +11,8 @@ namespace GrpcSafety.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
 {
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => DiagnosticDescriptors.All;
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
+        DiagnosticDescriptors.All;
 
     public override void Initialize(AnalysisContext context)
     {
@@ -20,7 +21,8 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             var symbols = new GrpcSymbols(start.Compilation);
-            if (!symbols.IsAvailable) return;
+            if (!symbols.IsAvailable)
+                return;
 
             var recognizer = new GrpcCallRecognizer(symbols);
             var pipeline = new CallAnalysisPipeline(symbols, start.Options.AdditionalFiles);
@@ -29,16 +31,31 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(
                 operation =>
                 {
-                    if (!recognizer.TryRecognize((IInvocationOperation)operation.Operation, out var call)) return;
+                    if (
+                        !recognizer.TryRecognize(
+                            (IInvocationOperation)operation.Operation,
+                            out var call
+                        )
+                    )
+                        return;
 
                     var options = GrpcSafetyOptions.Read(
                         operation.Options.AnalyzerConfigOptionsProvider,
-                        call.Invocation.Syntax.SyntaxTree);
-                    var classification = pipeline.Analyze(call, options, operation.CancellationToken);
+                        call.Invocation.Syntax.SyntaxTree
+                    );
+                    var classification = pipeline.Analyze(
+                        call,
+                        options,
+                        operation.CancellationToken
+                    );
+                    var location = call.Invocation.Syntax.GetLocation();
                     if (classification.Diagnostic is { } diagnostic)
-                        operation.ReportDiagnostic(Diagnostic.Create(diagnostic, call.Invocation.Syntax.GetLocation()));
+                        operation.ReportDiagnostic(
+                            Diagnostic.Create(diagnostic, classification.DiagnosticLocation ?? location)
+                        );
                 },
-                OperationKind.Invocation);
+                OperationKind.Invocation
+            );
         });
     }
 }

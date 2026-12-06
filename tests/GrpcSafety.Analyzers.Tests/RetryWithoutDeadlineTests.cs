@@ -17,12 +17,16 @@ public sealed class RetryWithoutDeadlineTests
     [InlineData("SayHello(new HelloRequest(), deadline: null)")]
     [InlineData("SayHello(new HelloRequest(), deadline: DateTime.MaxValue)")]
     [InlineData("SayHello(new HelloRequest(), options: new CallOptions())")]
-    [InlineData("SayHello(new HelloRequest(), options: new CallOptions().WithDeadline(DateTime.MaxValue))")]
+    [InlineData(
+        "SayHello(new HelloRequest(), options: new CallOptions().WithDeadline(DateTime.MaxValue))"
+    )]
     public async Task ConfirmedRetryAndAbsentDeadlineReportGrpc004(string invocation)
     {
         // Arrange
         var test = CreateTest("{|#0:" + RetryCallSource.Client() + "." + invocation + "|};");
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -32,8 +36,12 @@ public sealed class RetryWithoutDeadlineTests
     }
 
     [Theory]
-    [InlineData("SayHello(new HelloRequest(), deadline: new DateTime(2030, 1, 1))")]
-    [InlineData("SayHello(new HelloRequest(), options: new CallOptions(deadline: new DateTime(2030, 1, 1)))")]
+    [InlineData(
+        "SayHello(new HelloRequest(), deadline: new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc))"
+    )]
+    [InlineData(
+        "SayHello(new HelloRequest(), options: new CallOptions(deadline: new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)))"
+    )]
     [InlineData("SayHello(new HelloRequest(), deadline: DateTime.UtcNow.AddSeconds(5))")]
     [InlineData("SayHello(new HelloRequest(), deadline: deadline)")]
     [InlineData("SayHello(new HelloRequest(), options: options)")]
@@ -44,7 +52,8 @@ public sealed class RetryWithoutDeadlineTests
         // Arrange
         var test = CreateTest(
             RetryCallSource.Client() + "." + invocation + ";",
-            "DateTime? deadline, CallOptions options, ContextPropagationToken token");
+            "DateTime? deadline, CallOptions options, ContextPropagationToken token"
+        );
         test.Configure("grpc_safety.strict = true");
 
         // Act
@@ -63,7 +72,9 @@ public sealed class RetryWithoutDeadlineTests
         var client = RetryCallSource.Client(RetryCallSource.DefaultMethod(RetryTestSource.Hedging));
         var test = CreateTest("{|#0:" + client + ".SayHello(new HelloRequest())|};");
         test.Configure("grpc_safety.strict = " + strict.ToString().ToLowerInvariant());
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -80,8 +91,13 @@ public sealed class RetryWithoutDeadlineTests
     {
         // Arrange
         var test = CreateTest(
-            "{|#0:" + RetryCallSource.Client(settings: settings) + ".SayHello(new HelloRequest())|};");
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(diagnostic, DiagnosticSeverity.Warning).WithLocation(0));
+            "{|#0:"
+                + RetryCallSource.Client(settings: settings)
+                + ".SayHello(new HelloRequest())|};"
+        );
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(diagnostic, DiagnosticSeverity.Warning).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -95,14 +111,16 @@ public sealed class RetryWithoutDeadlineTests
     {
         // Arrange
         var body = $$"""
-                     GrpcChannelOptions options = {{RetryCallSource.Options()}};
-                     GrpcChannel channel = GrpcChannel.ForAddress("https://localhost", options);
-                     Greeter.GreeterClient client = new Greeter.GreeterClient(channel);
-                     Greeter.GreeterClient alias = client;
-                     {|#0:alias.SayHello(new HelloRequest())|};
-                     """;
+            GrpcChannelOptions options = {{RetryCallSource.Options()}};
+            GrpcChannel channel = GrpcChannel.ForAddress("https://localhost", options);
+            Greeter.GreeterClient client = new Greeter.GreeterClient(channel);
+            Greeter.GreeterClient alias = client;
+            {|#0:alias.SayHello(new HelloRequest())|};
+            """;
         var test = CreateTest(body);
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -119,10 +137,10 @@ public sealed class RetryWithoutDeadlineTests
     {
         // Arrange
         var body = $$"""
-                     GrpcChannelOptions options = {{RetryCallSource.Options()}};
-                     {{mutation}}
-                     new Greeter.GreeterClient(GrpcChannel.ForAddress("https://localhost", options)).SayHello(new HelloRequest());
-                     """;
+            GrpcChannelOptions options = {{RetryCallSource.Options()}};
+            {{mutation}}
+            new Greeter.GreeterClient(GrpcChannel.ForAddress("https://localhost", options)).SayHello(new HelloRequest());
+            """;
         var test = CreateTest(body);
         test.Configure("grpc_safety.strict = true");
 
@@ -141,7 +159,8 @@ public sealed class RetryWithoutDeadlineTests
         // Arrange
         var test = CreateTest(
             RetryCallSource.Client(settings: settings) + ".SayHello(new HelloRequest());",
-            "int limit");
+            "int limit"
+        );
         test.Configure("grpc_safety.strict = true");
 
         // Act
@@ -157,7 +176,8 @@ public sealed class RetryWithoutDeadlineTests
         // Arrange
         var test = CreateTest(
             "new Greeter.GreeterClient(GrpcChannel.ForAddress(\"https://localhost\", options)).SayHello(new HelloRequest());",
-            "GrpcChannelOptions options");
+            "GrpcChannelOptions options"
+        );
         test.Configure("grpc_safety.strict = true");
 
         // Act
@@ -171,10 +191,14 @@ public sealed class RetryWithoutDeadlineTests
     public async Task ConditionalAccessToKnownClientRetainsRetryEvidence()
     {
         // Arrange
-        var body = "Greeter.GreeterClient client = " + RetryCallSource.Client()
-                                                     + "; client?{|#0:.SayHello(new HelloRequest())|};";
+        var body =
+            "Greeter.GreeterClient client = "
+            + RetryCallSource.Client()
+            + "; client?{|#0:.SayHello(new HelloRequest())|};";
         var test = CreateTest(body);
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -191,10 +215,10 @@ public sealed class RetryWithoutDeadlineTests
     {
         // Arrange
         var body = $$"""
-                     GrpcChannel channel = GrpcChannel.ForAddress("https://localhost", {{RetryCallSource.Options()}});
-                     {{mutation}}
-                     new Greeter.GreeterClient(channel).SayHello(new HelloRequest());
-                     """;
+            GrpcChannel channel = GrpcChannel.ForAddress("https://localhost", {{RetryCallSource.Options()}});
+            {{mutation}}
+            new Greeter.GreeterClient(channel).SayHello(new HelloRequest());
+            """;
         var test = CreateTest(body, "GrpcChannel other");
         test.Configure("grpc_safety.strict = true");
 
@@ -215,9 +239,14 @@ public sealed class RetryWithoutDeadlineTests
             ? "new HedgingPolicy { MaxAttempts = attempts }"
             : "new RetryPolicy { MaxAttempts = attempts }";
         var client = RetryCallSource.Client(RetryCallSource.DefaultMethod(policy));
-        var test = CreateTest("{|#0:" + client + ".SayHello(new HelloRequest())|};", "int attempts");
+        var test = CreateTest(
+            "{|#0:" + client + ".SayHello(new HelloRequest())|};",
+            "int attempts"
+        );
         test.Configure("grpc_safety.strict = true");
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -230,9 +259,13 @@ public sealed class RetryWithoutDeadlineTests
     public async Task MalformedProtoDoesNotSuppressKnownRetryDeadlineViolation()
     {
         // Arrange
-        var test = CreateTest("{|#0:" + RetryCallSource.Client() + ".SayHello(new HelloRequest())|};");
+        var test = CreateTest(
+            "{|#0:" + RetryCallSource.Client() + ".SayHello(new HelloRequest())|};"
+        );
         test.TestState.AdditionalFiles.Add(("broken.proto", "service Broken { rpc"));
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();

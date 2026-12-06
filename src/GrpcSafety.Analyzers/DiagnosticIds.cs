@@ -7,4 +7,5 @@ internal static class DiagnosticIds
     public const string UndeclaredIdempotency = "GRPC003";
     public const string RetryWithoutDeadline = "GRPC004";
     public const string MissingCancellationPropagation = "GRPC005";
+    public const string InvalidDeadlineKind = "GRPC006";
 }

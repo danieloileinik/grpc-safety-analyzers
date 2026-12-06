@@ -47,7 +47,7 @@ internal sealed class CallAnalysisPipeline
         var inheritedDeadline = ResolveInheritedDeadline(configuration, enclosing, parent, options);
 
         var arguments = _arguments.Resolve(call, cancellationToken);
-        var deadline = _deadlines.Resolve(arguments, parent, cancellationToken);
+        var deadline = _deadlines.Resolve(call, arguments, parent, cancellationToken);
         var missingCancellation =
             parent is not null
             && configuration.ContextPropagation is ProtectionState.Unprotected
@@ -60,11 +60,12 @@ internal sealed class CallAnalysisPipeline
             cancellationToken
         );
         return CallSafetyClassifier.Classify(
-            deadline,
+            deadline.Protection,
             inheritedDeadline,
             parent is not null,
             retry,
-            missingCancellation
+            missingCancellation,
+            deadline.InvalidKind
         );
     }
 

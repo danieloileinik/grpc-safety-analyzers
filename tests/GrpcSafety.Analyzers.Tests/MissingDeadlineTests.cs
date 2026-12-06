@@ -17,7 +17,9 @@ public sealed class MissingDeadlineTests
         // Arrange
         var call = $"{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(){argument})";
         var test = new GrpcAnalyzerTest { TestCode = GrpcTestSource.Wrap($"{{|#0:{call}|}};") };
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -34,9 +36,12 @@ public sealed class MissingDeadlineTests
     public async Task EmptyCallOptionsReport(string options)
     {
         // Arrange
-        var call = $"{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(), options: {options})";
+        var call =
+            $"{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(), options: {options})";
         var test = new GrpcAnalyzerTest { TestCode = GrpcTestSource.Wrap($"{{|#0:{call}|}};") };
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -46,21 +51,30 @@ public sealed class MissingDeadlineTests
     }
 
     [Theory]
-    [InlineData("new CallOptions(deadline: new DateTime(2030, 1, 1))")]
+    [InlineData("new CallOptions(deadline: new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc))")]
     [InlineData("new CallOptions(deadline: previousDeadline)")]
-    [InlineData("new CallOptions().WithDeadline(new DateTime(2030, 1, 1))")]
+    [InlineData(
+        "new CallOptions().WithDeadline(new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc))"
+    )]
     [InlineData("new CallOptions().WithDeadline(previousDeadline.GetValueOrDefault())")]
-    [InlineData("new CallOptions(propagationToken: null).WithDeadline(new DateTime(2030, 1, 1))")]
-    public async Task ReplacingDeadlineWithMaxValueReportsWhenDeadlinePropagationIsAbsent(string options)
+    [InlineData(
+        "new CallOptions(propagationToken: null).WithDeadline(new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc))"
+    )]
+    public async Task ReplacingDeadlineWithMaxValueReportsWhenDeadlinePropagationIsAbsent(
+        string options
+    )
     {
         // Arrange
         var test = new GrpcAnalyzerTest
         {
             TestCode = GrpcTestSource.Wrap(
                 $"{{|#0:{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(), options: {options}.WithDeadline(DateTime.MaxValue))|}};",
-                "DateTime? previousDeadline")
+                "DateTime? previousDeadline"
+            ),
         };
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -76,9 +90,12 @@ public sealed class MissingDeadlineTests
         var test = new GrpcAnalyzerTest
         {
             TestCode = GrpcTestSource.Wrap(
-                $"{GrpcTestSource.DirectClient}?{{|#0:.SayHello(new HelloRequest())|}};")
+                $"{GrpcTestSource.DirectClient}?{{|#0:.SayHello(new HelloRequest())|}};"
+            ),
         };
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -88,10 +105,12 @@ public sealed class MissingDeadlineTests
     }
 
     [Theory]
-    [InlineData("new DateTime(2030, 1, 1)", "")]
-    [InlineData("new DateTime(day: 1, year: 2030, month: 1)", "")]
+    [InlineData(
+        "new DateTime(day: 1, year: 2030, month: 1, hour: 0, minute: 0, second: 0, kind: DateTimeKind.Utc)",
+        ""
+    )]
     [InlineData("new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)", "")]
-    [InlineData("new DateTime(10L)", "")]
+    [InlineData("new DateTime(10L, DateTimeKind.Utc)", "")]
     [InlineData("DateTime.MinValue", "")]
     [InlineData("default(DateTime)", "")]
     [InlineData("DateTime.UtcNow.AddSeconds(10)", "")]
@@ -106,7 +125,8 @@ public sealed class MissingDeadlineTests
         {
             TestCode = GrpcTestSource.Wrap(
                 $"{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(), deadline: {deadline});",
-                parameters)
+                parameters
+            ),
         };
 
         // Act
@@ -117,22 +137,34 @@ public sealed class MissingDeadlineTests
     }
 
     [Theory]
-    [InlineData("new CallOptions(deadline: new DateTime(2030, 1, 1))", "")]
-    [InlineData("new CallOptions().WithDeadline(new DateTime(2030, 1, 1))", "")]
+    [InlineData(
+        "new CallOptions(deadline: new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc))",
+        ""
+    )]
+    [InlineData(
+        "new CallOptions().WithDeadline(new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc))",
+        ""
+    )]
     [InlineData("options", "CallOptions options")]
     [InlineData("options.WithDeadline(DateTime.MaxValue)", "CallOptions options")]
     [InlineData("new CallOptions(deadline: deadline)", "DateTime? deadline")]
     [InlineData("new CallOptions(propagationToken: token)", "ContextPropagationToken token")]
-    [InlineData("new CallOptions(deadline: null, propagationToken: token)", "ContextPropagationToken token")]
     [InlineData(
-        "new CallOptions(deadline: new DateTime(2030, 1, 1), propagationToken: token).WithDeadline(DateTime.MaxValue)",
-        "ContextPropagationToken token")]
+        "new CallOptions(deadline: null, propagationToken: token)",
+        "ContextPropagationToken token"
+    )]
     [InlineData(
-        "new CallOptions(propagationToken: token).WithDeadline(new DateTime(2030, 1, 1)).WithDeadline(DateTime.MaxValue)",
-        "ContextPropagationToken token")]
+        "new CallOptions(deadline: new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc), propagationToken: token).WithDeadline(DateTime.MaxValue)",
+        "ContextPropagationToken token"
+    )]
     [InlineData(
-        "options.WithDeadline(new DateTime(2030, 1, 1)).WithDeadline(DateTime.MaxValue)",
-        "CallOptions options")]
+        "new CallOptions(propagationToken: token).WithDeadline(new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)).WithDeadline(DateTime.MaxValue)",
+        "ContextPropagationToken token"
+    )]
+    [InlineData(
+        "options.WithDeadline(new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)).WithDeadline(DateTime.MaxValue)",
+        "CallOptions options"
+    )]
     public async Task ProtectedOrUnknownCallOptionsDoNotReport(string options, string parameters)
     {
         // Arrange
@@ -140,7 +172,8 @@ public sealed class MissingDeadlineTests
         {
             TestCode = GrpcTestSource.Wrap(
                 $"{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(), options: {options});",
-                parameters)
+                parameters
+            ),
         };
 
         // Act
@@ -163,12 +196,15 @@ public sealed class MissingDeadlineTests
         {
             TestCode = GrpcTestSource.Wrap(
                 $$"""
-                  {|#0:GrpcChannel.ForAddress("https://localhost").CreateCallInvoker()
-                      .{{call}}|};
-                  """,
-                "Method<HelloRequest, HelloReply> method")
+                {|#0:GrpcChannel.ForAddress("https://localhost").CreateCallInvoker()
+                    .{{call}}|};
+                """,
+                "Method<HelloRequest, HelloReply> method"
+            ),
         };
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -188,9 +224,12 @@ public sealed class MissingDeadlineTests
                 GrpcChannel.ForAddress("https://localhost")?{|#0:.CreateCallInvoker()
                     .BlockingUnaryCall(method, null, new CallOptions(), new HelloRequest())|};
                 """,
-                "Method<HelloRequest, HelloReply> method")
+                "Method<HelloRequest, HelloReply> method"
+            ),
         };
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();

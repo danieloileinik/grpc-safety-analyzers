@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 using Grpc.Core;
+using Grpc.Net.Client;
 using Grpc.Net.Client.Configuration;
 using GrpcSafety.Analyzers.Tests.Fixtures;
 using Microsoft.Extensions.DependencyInjection;
@@ -59,6 +60,27 @@ public sealed class DeadlineRuntimeTests
         var timeouts = transport.Timeouts.ToArray();
         Assert.Equal(2, timeouts.Length);
         Assert.All(timeouts, timeout => Assert.Equal(setDeadline, timeout));
+    }
+
+    [Fact]
+    public void NonUtcDeadlineIsRejectedBeforeTransport()
+    {
+        // Arrange
+        using var transport = new CaptureTransport();
+        using var channel = GrpcChannel.ForAddress(
+            "https://localhost",
+            new GrpcChannelOptions { HttpHandler = transport }
+        );
+        var client = new Greeter.GreeterClient(channel);
+
+        // Act
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            client.SayHello(new HelloRequest(), deadline: new DateTime(2030, 1, 1))
+        );
+
+        // Assert
+        Assert.Contains("DateTimeKind.Utc", error.Message);
+        Assert.Empty(transport.Timeouts);
     }
 
     private sealed class CaptureTransport : HttpMessageHandler

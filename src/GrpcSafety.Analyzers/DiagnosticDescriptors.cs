@@ -41,6 +41,13 @@ internal static class DiagnosticDescriptors
         "A child gRPC call without a cancellation token can keep running after its parent RPC was cancelled."
     );
 
+    public static readonly DiagnosticDescriptor InvalidDeadlineKind = Create(
+        DiagnosticIds.InvalidDeadlineKind,
+        "gRPC deadline has an invalid DateTime.Kind",
+        "Use a UTC DateTime for the gRPC deadline",
+        "The gRPC client requires deadlines in UTC and accepts DateTime.MinValue and DateTime.MaxValue as special values."
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
@@ -48,6 +55,7 @@ internal static class DiagnosticDescriptors
         UndeclaredIdempotency,
         RetryWithoutDeadline,
         MissingCancellationPropagation,
+        InvalidDeadlineKind,
     ];
 
     private static DiagnosticDescriptor Create(
