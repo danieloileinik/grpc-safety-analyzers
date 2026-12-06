@@ -9,6 +9,7 @@ internal readonly struct CallSafetyClassification(
     ProtectionState retry,
     DiagnosticDescriptor? diagnostic,
     Location? diagnosticLocation,
+    int? parentContextPosition,
     ProtoMethodIdentity? defaultPolicyMethod
 )
 {
@@ -17,5 +18,6 @@ internal readonly struct CallSafetyClassification(
     public ProtectionState Retry { get; } = retry;
     public DiagnosticDescriptor? Diagnostic { get; } = diagnostic;
     public Location? DiagnosticLocation { get; } = diagnosticLocation;
+    public int? ParentContextPosition { get; } = parentContextPosition;
     public ProtoMethodIdentity? DefaultPolicyMethod { get; } = defaultPolicyMethod;
 }

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using GrpcSafety.Analyzers.Analysis;
 using GrpcSafety.Analyzers.Configuration;
 using GrpcSafety.Analyzers.Protobuf;
@@ -63,9 +64,27 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                     );
                     var location = call.Invocation.Syntax.GetLocation();
                     if (classification.Diagnostic is { } diagnostic)
+                    {
+                        var properties = ImmutableDictionary<string, string?>.Empty;
+                        if (
+                            diagnostic.Id
+                                is DiagnosticIds.MissingDeadlinePropagation
+                                    or DiagnosticIds.MissingCancellationPropagation
+                            && classification.ParentContextPosition is { } position
+                        )
+                            properties = properties.Add(
+                                DiagnosticProperties.ParentContextPosition,
+                                position.ToString(CultureInfo.InvariantCulture)
+                            );
+
                         operation.ReportDiagnostic(
-                            Diagnostic.Create(diagnostic, classification.DiagnosticLocation ?? location)
+                            Diagnostic.Create(
+                                diagnostic,
+                                classification.DiagnosticLocation ?? location,
+                                properties
+                            )
                         );
+                    }
 
                     if (classification.DefaultPolicyMethod is { } method)
                         operation.ReportDiagnostic(

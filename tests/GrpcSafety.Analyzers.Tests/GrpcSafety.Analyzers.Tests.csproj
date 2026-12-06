@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/GrpcSafety.Analyzers/GrpcSafety.Analyzers.csproj"/>
+    <ProjectReference Include="../../src/GrpcSafety.Analyzers.CodeFixes/GrpcSafety.Analyzers.CodeFixes.csproj"/>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces"/>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Analyzer.Testing"/>
     <PackageReference Include="Microsoft.NET.Test.Sdk"/>

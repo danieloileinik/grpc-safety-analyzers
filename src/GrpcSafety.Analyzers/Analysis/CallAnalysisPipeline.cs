@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Linq;
 using System.Threading;
 using GrpcSafety.Analyzers.Configuration;
 using GrpcSafety.Analyzers.Protobuf;
@@ -64,13 +65,23 @@ internal sealed class CallAnalysisPipeline
             _additionalFiles,
             cancellationToken
         );
+        int? parentContextPosition =
+            parent is not null && _locals.IsStable(parent, cancellationToken)
+                ? parent
+                    .Locations.FirstOrDefault(location =>
+                        location.SourceTree == call.Invocation.Syntax.SyntaxTree
+                    )
+                    ?.SourceSpan.Start
+                : null;
+
         return CallSafetyClassifier.Classify(
             deadline.Protection,
             inheritedDeadline,
             parent is not null,
             retry,
             missingCancellation,
-            deadline.InvalidKind
+            deadline.InvalidKind,
+            parentContextPosition
         );
     }
 

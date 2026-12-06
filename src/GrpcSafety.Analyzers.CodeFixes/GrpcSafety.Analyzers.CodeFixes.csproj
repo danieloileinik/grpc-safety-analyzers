@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" PrivateAssets="all"/>
+    <Compile Include="../GrpcSafety.Analyzers/DiagnosticIds.cs" Link="DiagnosticIds.cs"/>
+    <Compile Include="../GrpcSafety.Analyzers/DiagnosticProperties.cs" Link="DiagnosticProperties.cs"/>
+  </ItemGroup>
+</Project>

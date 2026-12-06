@@ -10,7 +10,8 @@ internal static class CallSafetyClassifier
         bool inRpcHandler,
         RetrySafety retry,
         bool missingCancellation = false,
-        Location? invalidDeadline = null
+        Location? invalidDeadline = null,
+        int? parentContextPosition = null
     )
     {
         var deadline = (explicitDeadline, inheritedDeadline) switch
@@ -52,6 +53,7 @@ internal static class CallSafetyClassifier
             retry.State,
             diagnostic,
             invalidDeadline,
+            parentContextPosition,
             retry.DefaultPolicyMethod
         );
     }

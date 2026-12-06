@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/GrpcSafety.Analyzers/GrpcSafety.Analyzers.csproj"/>
+    <Project Path="src/GrpcSafety.Analyzers.CodeFixes/GrpcSafety.Analyzers.CodeFixes.csproj"/>
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/GrpcSafety.Analyzers.Tests/GrpcSafety.Analyzers.Tests.csproj"/>
