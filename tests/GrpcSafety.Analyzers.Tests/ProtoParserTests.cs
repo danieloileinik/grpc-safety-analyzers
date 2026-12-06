@@ -13,20 +13,33 @@ public sealed class ProtoParserTests
     [InlineData("{}", null)]
     [InlineData("{ option idempotency_level = IDEMPOTENT; }", (int)ProtectionState.Protected)]
     [InlineData("{ option idempotency_level = NO_SIDE_EFFECTS; }", (int)ProtectionState.Protected)]
-    [InlineData("{ option idempotency_level = IDEMPOTENCY_UNKNOWN; }", (int)ProtectionState.Unprotected)]
+    [InlineData(
+        "{ option idempotency_level = IDEMPOTENCY_UNKNOWN; }",
+        (int)ProtectionState.Unprotected
+    )]
     [InlineData("{ option idempotency_level = FUTURE; }", (int)ProtectionState.Unknown)]
     [InlineData("{ option idempotency_level = 2; }", (int)ProtectionState.Unknown)]
     [InlineData("{ option (custom) = true; }", null)]
-    [InlineData("{ option idempotency_level = IDEMPOTENT; option deprecated = true; }", (int)ProtectionState.Protected)]
-    [InlineData("{ option deprecated = true; option idempotency_level = IDEMPOTENT; }", (int)ProtectionState.Protected)]
+    [InlineData(
+        "{ option idempotency_level = IDEMPOTENT; option deprecated = true; }",
+        (int)ProtectionState.Protected
+    )]
+    [InlineData(
+        "{ option deprecated = true; option idempotency_level = IDEMPOTENT; }",
+        (int)ProtectionState.Protected
+    )]
     [InlineData(
         "{ option idempotency_level = IDEMPOTENT; option idempotency_level = IDEMPOTENT; }",
-        (int)ProtectionState.Unknown)]
+        (int)ProtectionState.Unknown
+    )]
     [InlineData("{ option (custom) = { idempotency_level: IDEMPOTENT }; }", null)]
     public void ClassifiesOnlyKnownRpcOptions(string body, int? expected)
     {
         // Arrange
-        var source = "syntax = \"proto3\"; package p; service S { rpc M (Req) returns (Reply) " + body + " }";
+        var source =
+            "syntax = \"proto3\"; package p; service S { rpc M (Req) returns (Reply) "
+            + body
+            + " }";
 
         // Act
         var file = ProtoParser.Parse(source);
@@ -41,24 +54,27 @@ public sealed class ProtoParserTests
     [InlineData("stream", "")]
     [InlineData("", "stream")]
     [InlineData("stream", "stream")]
-    public void SupportsCommentsPackagesStreamingAndUnrelatedMessages(string requestStream, string responseStream)
+    public void SupportsCommentsPackagesStreamingAndUnrelatedMessages(
+        string requestStream,
+        string responseStream
+    )
     {
         // Arrange
         var source = $$"""
-                       // service Fake { rpc M (R) returns (R); }
-                       syntax = 'proto3';
-                       package example.testing;
-                       import "request.proto";
-                       option csharp_namespace = "Other.Namespace";
-                       message Request { message Nested { string value = 1; } }
-                       enum State { NONE = 0; }
-                       /* option idempotency_level = IDEMPOTENT; */
-                       service S {
-                         rpc M ({{requestStream}} .example.Request) returns ({{responseStream}} Reply) {
-                           option /* comment */ idempotency_level = NO_SIDE_EFFECTS;
-                         }
-                       }
-                       """;
+            // service Fake { rpc M (R) returns (R); }
+            syntax = 'proto3';
+            package example.testing;
+            import "request.proto";
+            option csharp_namespace = "Other.Namespace";
+            message Request { message Nested { string value = 1; } }
+            enum State { NONE = 0; }
+            /* option idempotency_level = IDEMPOTENT; */
+            service S {
+              rpc M ({{requestStream}} .example.Request) returns ({{responseStream}} Reply) {
+                option /* comment */ idempotency_level = NO_SIDE_EFFECTS;
+              }
+            }
+            """;
 
         // Act
         var file = ProtoParser.Parse(source);
@@ -71,7 +87,7 @@ public sealed class ProtoParserTests
 
     [Theory]
     [InlineData("syntax = \"proto4\";")]
-    [InlineData("edition = \"2023\";")]
+    [InlineData("edition = \"2099\";")]
     [InlineData("package p; package p;")]
     [InlineData("package .p;")]
     [InlineData("package p")]

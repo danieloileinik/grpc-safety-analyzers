@@ -13,34 +13,78 @@ internal sealed class ProtoContractResolver : IProtoContractResolver
 {
     private readonly ConcurrentDictionary<AdditionalText, ProtoFile> _files = new();
 
-    public ProtectionState ResolveIdempotency(ProtoMethodIdentity method,
+    public ProtectionState ResolveIdempotency(
+        ProtoMethodIdentity method,
         ImmutableArray<AdditionalText> additionalFiles,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
-        var service = FindService(method.Service, additionalFiles, cancellationToken);
-        ProtectionState? declaration = service is not null && service.Methods.TryGetValue(method.Method, out var state)
-            ? state
-            : null;
+        var service = FindService(
+            method.Service,
+            additionalFiles,
+            cancellationToken,
+            out var unresolved
+        );
+        if (unresolved)
+            return ProtectionState.Unknown;
+
+        ProtectionState? declaration =
+            service is not null && service.Methods.TryGetValue(method.Method, out var state)
+                ? state
+                : null;
         return RpcIdempotencyClassifier.Classify(method.Method, declaration);
     }
 
-    public ProtoService? FindService(string fullName,
+    public ProtoService? FindService(
+        string fullName,
         ImmutableArray<AdditionalText> additionalFiles,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
+        return FindService(fullName, additionalFiles, cancellationToken, out _);
+    }
+
+    private ProtoService? FindService(
+        string fullName,
+        ImmutableArray<AdditionalText> additionalFiles,
+        CancellationToken cancellationToken,
+        out bool unresolved
+    )
+    {
+        unresolved = false;
+        var separator = fullName.LastIndexOf('.');
+        if (separator == 0)
+            return null;
+
+        var expectedPackage = separator < 0 ? string.Empty : fullName.Substring(0, separator);
+        var expectedService = fullName.Substring(separator + 1);
         ProtoService? found = null;
-        foreach (var text in additionalFiles.Where(file => file.Path.EndsWith(
-                     ".proto",
-                     StringComparison.OrdinalIgnoreCase)))
+        foreach (
+            var text in additionalFiles.Where(file =>
+                file.Path.EndsWith(".proto", StringComparison.OrdinalIgnoreCase)
+            )
+        )
         {
             cancellationToken.ThrowIfCancellationRequested();
             var file = _files.GetOrAdd(text, source => ReadFile(source, cancellationToken));
-            if (!file.IsComplete) return null;
+            if (file.Package is not null && file.Package != expectedPackage)
+                continue;
+            if (!file.IsComplete)
+            {
+                unresolved = true;
+                return null;
+            }
+
             foreach (var service in file.Services)
             {
-                var name = file.Package.Length == 0 ? service.Name : file.Package + "." + service.Name;
-                if (name != fullName) continue;
-                if (found is not null || !service.IsKnown) return null;
+                if (service.Name != expectedService)
+                    continue;
+                if (found is not null || !service.IsKnown)
+                {
+                    unresolved = true;
+                    return null;
+                }
+
                 found = service;
             }
         }
@@ -53,7 +97,9 @@ internal sealed class ProtoContractResolver : IProtoContractResolver
         try
         {
             var source = text.GetText(cancellationToken);
-            return source is null ? ProtoFile.Unknown : ProtoParser.Parse(source.ToString(), cancellationToken);
+            return source is null
+                ? ProtoFile.Unknown
+                : ProtoParser.Parse(source.ToString(), cancellationToken);
         }
         catch (IOException)
         {

@@ -23,19 +23,23 @@ internal sealed class ProtoParser
     public static ProtoFile Parse(string source, CancellationToken cancellationToken = default)
     {
         var tokens = ProtoLexer.Tokenize(source, cancellationToken);
-        return tokens.IsDefault ? ProtoFile.Unknown : new ProtoParser(tokens, cancellationToken).ReadFile();
+        return tokens.IsDefault
+            ? ProtoFile.Unknown
+            : new ProtoParser(tokens, cancellationToken).ReadFile();
     }
 
     private bool Take(string value)
     {
-        if (Current != value) return false;
+        if (Current != value)
+            return false;
         _position++;
         return true;
     }
 
     private string? Identifier()
     {
-        if (!ProtoLexer.IsIdentifier(Current)) return null;
+        if (!ProtoLexer.IsIdentifier(Current))
+            return null;
         return _tokens[_position++];
     }
 
@@ -43,11 +47,13 @@ internal sealed class ProtoParser
     {
         var absolute = Take(".");
         var name = Identifier();
-        if (name is null) return null;
+        if (name is null)
+            return null;
         while (Take("."))
         {
             var segment = Identifier();
-            if (segment is null) return null;
+            if (segment is null)
+                return null;
             name += "." + segment;
         }
 
@@ -56,92 +62,131 @@ internal sealed class ProtoParser
 
     private ProtoFile ReadFile()
     {
-        var package = string.Empty;
-        var packageSeen = false;
-        var syntaxSeen = false;
+        string? package = null;
+        var languageSeen = false;
         var services = ImmutableArray.CreateBuilder<ProtoService>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         while (_position < _tokens.Length)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (Take(";")) continue;
-            if (Take("syntax"))
+            if (Take(";"))
+                continue;
+            if (Current is "syntax" or "edition")
             {
-                if (syntaxSeen || !Take("=") ||
-                    Current is not ("\"proto2\"" or "\"proto3\"" or "'proto2'" or "'proto3'"))
-                    return ProtoFile.Unknown;
-                syntaxSeen = true;
-                _position++;
-                if (!Take(";")) return ProtoFile.Unknown;
+                if (languageSeen || !ReadLanguage())
+                    return new ProtoFile(false, package, []);
+                languageSeen = true;
             }
             else if (Take("package"))
             {
                 var value = QualifiedName();
-                if (packageSeen || value is null || value.StartsWith(".", StringComparison.Ordinal) || !Take(";"))
+                if (
+                    package is not null
+                    || value is null
+                    || value.StartsWith(".", StringComparison.Ordinal)
+                    || !Take(";")
+                )
                     return ProtoFile.Unknown;
                 package = value;
-                packageSeen = true;
             }
             else if (Take("service"))
             {
                 var service = ReadService();
-                if (service is null || !names.Add(service.Name)) return ProtoFile.Unknown;
+                if (service is null || !names.Add(service.Name))
+                    return new ProtoFile(false, package, []);
                 services.Add(service);
             }
             else if (Take("message") || Take("enum") || Take("extend"))
             {
-                if (QualifiedName() is null || !Take("{") || !SkipBlock()) return ProtoFile.Unknown;
+                if (QualifiedName() is null || !Take("{") || !SkipBlock())
+                    return new ProtoFile(false, package, []);
             }
             else if (Take("option") || Take("import"))
             {
-                if (!SkipStatement()) return ProtoFile.Unknown;
+                if (!SkipStatement())
+                    return new ProtoFile(false, package, []);
             }
             else
             {
-                return ProtoFile.Unknown;
+                return new ProtoFile(false, package, []);
             }
         }
 
-        return new ProtoFile(true, package, services.ToImmutable());
+        return new ProtoFile(true, package ?? string.Empty, services.ToImmutable());
+    }
+
+    private bool ReadLanguage()
+    {
+        var edition = Take("edition");
+        if (!edition)
+            Take("syntax");
+        if (!Take("="))
+            return false;
+
+        var supported = edition
+            ? Current is "\"2023\"" or "\"2024\"" or "'2023'" or "'2024'"
+            : Current is "\"proto2\"" or "\"proto3\"" or "'proto2'" or "'proto3'";
+        if (!supported)
+            return false;
+
+        _position++;
+        return Take(";");
     }
 
     private ProtoService? ReadService()
     {
         var name = Identifier();
-        if (name is null || !Take("{")) return null;
+        if (name is null || !Take("{"))
+            return null;
         var known = true;
-        var methods = ImmutableDictionary.CreateBuilder<string, ProtectionState?>(StringComparer.Ordinal);
+        var methods = ImmutableDictionary.CreateBuilder<string, ProtectionState?>(
+            StringComparer.Ordinal
+        );
         while (!Take("}"))
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (Take(";")) continue;
+            if (Take(";"))
+                continue;
             if (Take("option"))
             {
                 known = false;
-                if (!SkipStatement()) return null;
+                if (!SkipStatement())
+                    return null;
                 continue;
             }
 
-            if (!Take("rpc")) return null;
+            if (!Take("rpc"))
+                return null;
             var method = Identifier();
-            if (method is null || !Take("(") || !MessageType() || !Take(")")
-                || !Take("returns") || !Take("(") || !MessageType() || !Take(")")
-                || methods.ContainsKey(method))
+            if (
+                method is null
+                || !Take("(")
+                || !MessageType()
+                || !Take(")")
+                || !Take("returns")
+                || !Take("(")
+                || !MessageType()
+                || !Take(")")
+                || methods.ContainsKey(method)
+            )
                 return null;
 
             ProtectionState? state = null;
             if (!Take(";"))
             {
-                if (!Take("{")) return null;
+                if (!Take("{"))
+                    return null;
                 var seen = false;
                 while (!Take("}"))
                 {
-                    if (Take(";")) continue;
+                    if (Take(";"))
+                        continue;
                     var start = _position;
-                    if (!Take("option") || !SkipStatement()) return null;
-                    if (_tokens[start + 1] != "idempotency_level") continue;
-                    var recognized = _position - start == 5
-                                     && _tokens[start + 2] == "=";
+                    if (!Take("option") || !SkipStatement())
+                        return null;
+                    if (_tokens[start + 1] != "idempotency_level")
+                        continue;
+                    var recognized = _position - start == 5 && _tokens[start + 2] == "=";
                     if (!recognized || seen)
                     {
                         state = ProtectionState.Unknown;
@@ -153,7 +198,7 @@ internal sealed class ProtoParser
                     {
                         "IDEMPOTENT" or "NO_SIDE_EFFECTS" => ProtectionState.Protected,
                         "IDEMPOTENCY_UNKNOWN" => ProtectionState.Unprotected,
-                        _ => ProtectionState.Unknown
+                        _ => ProtectionState.Unknown,
                     };
                     state = state is ProtectionState.Unknown ? state : option;
                 }
@@ -178,8 +223,10 @@ internal sealed class ProtoParser
         {
             _cancellationToken.ThrowIfCancellationRequested();
             var token = _tokens[_position++];
-            if (token == "{" && ++depth > 256) return false;
-            if (token == "}" && --depth == 0) return true;
+            if (token == "{" && ++depth > 256)
+                return false;
+            if (token == "}" && --depth == 0)
+                return true;
         }
 
         return false;
@@ -192,17 +239,26 @@ internal sealed class ProtoParser
         {
             _cancellationToken.ThrowIfCancellationRequested();
             var token = _tokens[_position++];
-            if (token == ";" && delimiters.Count == 0) return true;
+            if (token == ";" && delimiters.Count == 0)
+                return true;
             if (token is "{" or "(" or "[")
             {
-                if (delimiters.Count >= 256) return false;
+                if (delimiters.Count >= 256)
+                    return false;
                 delimiters.Push(token);
             }
             else if (token is "}" or ")" or "]")
             {
-                if (delimiters.Count == 0) return false;
-                var expected = token switch { "}" => "{", ")" => "(", _ => "[" };
-                if (delimiters.Pop() != expected) return false;
+                if (delimiters.Count == 0)
+                    return false;
+                var expected = token switch
+                {
+                    "}" => "{",
+                    ")" => "(",
+                    _ => "[",
+                };
+                if (delimiters.Pop() != expected)
+                    return false;
             }
         }
 
