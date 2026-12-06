@@ -36,7 +36,7 @@ unresolved.
 
 ## Install the preview
 
-Build version **0.1.0-alpha.4** with the .NET 10 SDK selected by `global.json`.
+Build version **0.1.0-alpha.5** with the .NET 10 SDK selected by `global.json`.
 The package uses Roslyn 4.14.
 
 ```sh
@@ -50,7 +50,7 @@ gRPC references.
 ```xml
 <ItemGroup>
   <PackageReference Include="GrpcSafety.Analyzers"
-                    Version="0.1.0-alpha.4"
+                    Version="0.1.0-alpha.5"
                     PrivateAssets="all" />
 </ItemGroup>
 ```
