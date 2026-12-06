@@ -7,41 +7,69 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace GrpcSafety.Analyzers.Configuration;
 
-internal sealed class ClientConfigurationResolver(GrpcSymbols symbols) : IClientConfigurationResolver
+internal sealed class ClientConfigurationResolver(
+    GrpcSymbols symbols,
+    ClientRegistrationIndex registrations
+) : IClientConfigurationResolver
 {
     private readonly InjectedClientResolver _injectedClients = new(symbols);
     private readonly LocalValueResolver _locals = new(symbols.Compilation);
-    private readonly ClientRegistrationIndex _registrations = new(symbols);
 
     public ClientConfiguration Resolve(GrpcCall call, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var instance = ResolveReceiver(call.Invocation.Instance, cancellationToken);
 
-        if (instance is ILocalReferenceOperation or IFieldReferenceOperation or IParameterReferenceOperation)
+        if (
+            instance
+            is ILocalReferenceOperation
+                or IFieldReferenceOperation
+                or IParameterReferenceOperation
+        )
         {
             var client = _injectedClients.FindClient(instance, cancellationToken);
-            if (client is not null
-                && SymbolEqualityComparer.Default.Equals(client, call.Invocation.TargetMethod.ContainingType))
-                return _registrations.Resolve(client, cancellationToken);
+            if (
+                client is not null
+                && SymbolEqualityComparer.Default.Equals(
+                    client,
+                    call.Invocation.TargetMethod.ContainingType
+                )
+            )
+                return registrations.Resolve(client, cancellationToken);
 
             return ClientConfiguration.Unresolved;
         }
 
-        if (call.IsCallInvoker) return ResolveInvoker(instance, cancellationToken);
+        if (call.IsCallInvoker)
+            return ResolveInvoker(instance, cancellationToken);
 
-        if (instance is not IObjectCreationOperation { Initializer: null, Constructor: { } constructor } creation
-            || !SymbolEqualityComparer.Default.Equals(creation.Type, call.Invocation.TargetMethod.ContainingType)
-            || !symbols.HasGeneratorAttribute(constructor))
+        if (
+            instance
+                is not IObjectCreationOperation
+                {
+                    Initializer: null,
+                    Constructor: { } constructor
+                } creation
+            || !SymbolEqualityComparer.Default.Equals(
+                creation.Type,
+                call.Invocation.TargetMethod.ContainingType
+            )
+            || !symbols.HasGeneratorAttribute(constructor)
+        )
             return ClientConfiguration.Opaque;
 
         var channel = creation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter?.Name is "channel");
+            argument.Parameter?.Name is "channel"
+        );
         if (channel is not null)
-            return ResolveChannel(ResolveReceiver(channel.Value, cancellationToken), cancellationToken);
+            return ResolveChannel(
+                ResolveReceiver(channel.Value, cancellationToken),
+                cancellationToken
+            );
 
         var invoker = creation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter?.Name is "callInvoker");
+            argument.Parameter?.Name is "callInvoker"
+        );
         return invoker is null
             ? ClientConfiguration.Opaque
             : ResolveInvoker(ResolveReceiver(invoker.Value, cancellationToken), cancellationToken);
@@ -59,7 +87,8 @@ internal sealed class ClientConfigurationResolver(GrpcSymbols symbols) : IClient
         while (operation is IConditionalAccessInstanceOperation)
         {
             var parent = operation.Parent;
-            while (parent is not null and not IConditionalAccessOperation) parent = parent.Parent;
+            while (parent is not null and not IConditionalAccessOperation)
+                parent = parent.Parent;
 
             operation = parent is IConditionalAccessOperation conditionalAccess
                 ? DeadlineResolver.Unwrap(conditionalAccess.Operation)
@@ -69,26 +98,45 @@ internal sealed class ClientConfigurationResolver(GrpcSymbols symbols) : IClient
         return operation;
     }
 
-    private ClientConfiguration ResolveInvoker(IOperation? operation, CancellationToken cancellationToken)
+    private ClientConfiguration ResolveInvoker(
+        IOperation? operation,
+        CancellationToken cancellationToken
+    )
     {
-        return operation is IInvocationOperation { TargetMethod.Name: "CreateCallInvoker" } invocation
-               && GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.Channel)
-            ? ResolveChannel(ResolveReceiver(invocation.Instance, cancellationToken), cancellationToken)
+        return
+            operation is IInvocationOperation { TargetMethod.Name: "CreateCallInvoker" } invocation
+            && GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.Channel)
+            ? ResolveChannel(
+                ResolveReceiver(invocation.Instance, cancellationToken),
+                cancellationToken
+            )
             : ClientConfiguration.Opaque;
     }
 
-    private ClientConfiguration ResolveChannel(IOperation? operation, CancellationToken cancellationToken)
+    private ClientConfiguration ResolveChannel(
+        IOperation? operation,
+        CancellationToken cancellationToken
+    )
     {
-        if (operation is not IInvocationOperation { TargetMethod: { Name: "ForAddress", IsStatic: true } } invocation
-            || !GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.Channel))
+        if (
+            operation
+                is not IInvocationOperation
+                {
+                    TargetMethod: { Name: "ForAddress", IsStatic: true }
+                } invocation
+            || !GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.Channel)
+        )
             return ClientConfiguration.Opaque;
 
-        var address = invocation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name is "address");
-        if (address?.Value.ConstantValue is not { HasValue: true, Value: string }) return ClientConfiguration.Opaque;
+        var address = invocation.Arguments.FirstOrDefault(argument =>
+            argument.Parameter?.Name is "address"
+        );
+        if (address?.Value.ConstantValue is not { HasValue: true, Value: string })
+            return ClientConfiguration.Opaque;
 
-        var options = invocation.Arguments.FirstOrDefault(argument => GrpcSymbols.Is(
-            argument.Parameter?.Type,
-            symbols.ChannelOptions));
+        var options = invocation.Arguments.FirstOrDefault(argument =>
+            GrpcSymbols.Is(argument.Parameter?.Type, symbols.ChannelOptions)
+        );
         var value = DeadlineResolver.Unwrap(options?.Value);
 
         var reader = new ChannelConfigurationReader(symbols);

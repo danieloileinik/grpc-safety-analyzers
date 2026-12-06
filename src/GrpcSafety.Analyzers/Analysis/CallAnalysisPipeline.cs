@@ -1,40 +1,77 @@
 using System.Collections.Immutable;
 using System.Threading;
 using GrpcSafety.Analyzers.Configuration;
-using GrpcSafety.Analyzers.Protobuf;
 using GrpcSafety.Analyzers.Semantics;
 using Microsoft.CodeAnalysis;
 
 namespace GrpcSafety.Analyzers.Analysis;
 
-internal sealed class CallAnalysisPipeline(
-    GrpcSymbols symbols,
-    ImmutableArray<AdditionalText> additionalFiles,
-    IClientConfigurationResolver? clientConfigurations = null,
-    IDeadlinePropagationResolver? deadlinePropagation = null,
-    IRetryPolicyResolver? retryPolicies = null,
-    IProtoContractResolver? protoContracts = null)
+internal sealed class CallAnalysisPipeline
 {
-    private readonly IClientConfigurationResolver _clientConfigurations =
-        clientConfigurations ?? new ClientConfigurationResolver(symbols);
+    private readonly ImmutableArray<AdditionalText> _additionalFiles;
+    private readonly IClientConfigurationResolver _clientConfigurations;
+    private readonly IRetryPolicyResolver _retryPolicies;
+    private readonly RpcHandlerRecognizer _handlers;
+    private readonly DeadlineResolver _deadlines;
 
-    private readonly IDeadlinePropagationResolver _deadlinePropagation =
-        deadlinePropagation ?? new DeadlinePropagationResolver(symbols);
+    public CallAnalysisPipeline(
+        GrpcSymbols symbols,
+        ImmutableArray<AdditionalText> additionalFiles
+    )
+    {
+        _additionalFiles = additionalFiles;
+        _clientConfigurations = new ClientConfigurationResolver(
+            symbols,
+            new ClientRegistrationIndex(symbols)
+        );
+        _retryPolicies = new RetryPolicyResolver(symbols);
+        _handlers = new RpcHandlerRecognizer(symbols);
+        _deadlines = new DeadlineResolver(symbols);
+    }
 
-    private readonly DeadlineResolver _deadlines = new(symbols);
-    private readonly IRetryPolicyResolver _retryPolicies = retryPolicies ?? new RetryPolicyResolver(symbols);
-
-    public CallSafetyClassification Analyze(GrpcCall call,
+    public CallSafetyClassification Analyze(
+        GrpcCall call,
         GrpcSafetyOptions options,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken
+    )
     {
         var configuration = _clientConfigurations.Resolve(call, cancellationToken);
+        var enclosing = _handlers.FindEnclosingSymbol(call, cancellationToken);
+        var parent = _handlers.FindContext(enclosing, cancellationToken);
+        var inheritedDeadline = ResolveInheritedDeadline(configuration, enclosing, parent, options);
 
-        var explicitDeadline = _deadlines.Resolve(call, cancellationToken);
-        var deadline = CallSafetyClassifier.ClassifyDeadline(explicitDeadline, configuration, options);
-        var deadlinePropagationState = _deadlinePropagation.Resolve(call, deadline, cancellationToken);
-        var retry = _retryPolicies.Resolve(call, configuration, protoContracts, additionalFiles, cancellationToken);
+        var deadline = _deadlines.Resolve(call, parent, cancellationToken);
+        var retry = _retryPolicies.Resolve(
+            call,
+            configuration,
+            null,
+            _additionalFiles,
+            cancellationToken
+        );
+        return CallSafetyClassifier.Classify(
+            deadline,
+            inheritedDeadline,
+            parent is not null,
+            retry
+        );
+    }
 
-        return CallSafetyClassifier.Classify(explicitDeadline, configuration, deadlinePropagationState, retry, options);
+    private ProtectionState ResolveInheritedDeadline(
+        ClientConfiguration configuration,
+        ISymbol? enclosing,
+        IParameterSymbol? parent,
+        GrpcSafetyOptions options
+    )
+    {
+        if (!configuration.IsRegistrationResolved && options.Strict)
+            return ProtectionState.Unprotected;
+        if (configuration.ContextPropagation is not ProtectionState.Protected || parent is not null)
+            return configuration.ContextPropagation;
+
+        return
+            configuration.SuppressContextNotFoundErrors
+            && _handlers.IsHostedServiceEntryPoint(enclosing)
+            ? ProtectionState.Unprotected
+            : ProtectionState.Unknown;
     }
 }

@@ -9,12 +9,10 @@ namespace GrpcSafety.Analyzers.Semantics;
 
 internal sealed class DeadlineResolver(GrpcSymbols symbols)
 {
-    private readonly RpcHandlerRecognizer _handlers = new(symbols);
     private readonly LocalValueResolver _locals = new(symbols.Compilation);
 
-    public ProtectionState Resolve(GrpcCall call, CancellationToken cancellationToken = default)
+    public ProtectionState Resolve(GrpcCall call, IParameterSymbol? context, CancellationToken cancellationToken)
     {
-        var context = _handlers.FindContext(call, cancellationToken);
         var arguments = call.Invocation.Arguments;
         var deadline = arguments.FirstOrDefault(argument =>
             argument.Parameter is { Name: "deadline" } parameter && GrpcSymbols.IsNullableDateTime(parameter.Type));

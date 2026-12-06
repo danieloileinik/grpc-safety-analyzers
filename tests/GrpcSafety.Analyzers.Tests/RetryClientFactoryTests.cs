@@ -1,6 +1,9 @@
+using System.Threading;
 using System.Threading.Tasks;
 using GrpcSafety.Analyzers.Tests.TestSupport;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
+using Microsoft.Extensions.Hosting;
 using Xunit;
 
 namespace GrpcSafety.Analyzers.Tests;
@@ -14,7 +17,9 @@ public sealed class RetryClientFactoryTests
     {
         // Arrange
         var test = CreateTest("{|#0:client.SayHello(new HelloRequest())|};", hedging: hedging);
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -25,11 +30,107 @@ public sealed class RetryClientFactoryTests
 
     [Theory]
     [InlineData(".EnableCallContextPropagation()")]
-    [InlineData(".EnableCallContextPropagation(options => options.SuppressContextNotFoundErrors = true)")]
-    public async Task CentralDeadlinePropagationProtectsRetriedCall(string extension)
+    [InlineData(
+        ".EnableCallContextPropagation(options => options.SuppressContextNotFoundErrors = true)"
+    )]
+    public async Task OrdinaryMethodHasUnknownContextWithPropagationEnabled(string extension)
     {
         // Arrange
         var test = CreateTest("client.SayHello(new HelloRequest());", extension);
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Theory]
+    [InlineData(
+        ".EnableCallContextPropagation(options => options.SuppressContextNotFoundErrors = true)",
+        true
+    )]
+    [InlineData(
+        ".EnableCallContextPropagation(options => { options.SuppressContextNotFoundErrors = true; options.SuppressContextNotFoundErrors = false; })",
+        false
+    )]
+    [InlineData(
+        ".EnableCallContextPropagation().EnableCallContextPropagation(options => options.SuppressContextNotFoundErrors = true)",
+        false
+    )]
+    public async Task BackgroundWorkerNeedsAnExplicitDeadlineWhenMissingContextIsAllowed(
+        string extension,
+        bool warning
+    )
+    {
+        // Arrange
+        var test = CreateTest("", extension, hedging: true);
+        test.TestState.AdditionalReferences.Add(
+            MetadataReference.CreateFromFile(typeof(BackgroundService).Assembly.Location)
+        );
+        test.TestState.Sources.RemoveAt(0);
+        var call = "client.SayHello(new HelloRequest())";
+        test.TestCode = $$"""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using GrpcSafety.Analyzers.Tests.Fixtures;
+            using Microsoft.Extensions.Hosting;
+
+            public sealed class Worker(Greeter.GreeterClient client) : BackgroundService
+            {
+                protected override Task ExecuteAsync(CancellationToken stoppingToken)
+                {
+                    {{(warning ? "{|#0:" + call + "|}" : call)}};
+                    return Task.CompletedTask;
+                }
+            }
+            """;
+        if (warning)
+            test.ExpectedDiagnostics.Add(
+                new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+            );
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Theory]
+    [InlineData("public Task StartAsync")]
+    [InlineData("Task IHostedService.StartAsync")]
+    public async Task HostedServiceLifecycleDoesNotInheritAnRpcDeadline(string start)
+    {
+        // Arrange
+        var test = CreateTest(
+            "",
+            ".EnableCallContextPropagation(o => o.SuppressContextNotFoundErrors = true)"
+        );
+        test.TestState.AdditionalReferences.Add(
+            MetadataReference.CreateFromFile(typeof(IHostedService).Assembly.Location)
+        );
+        test.TestState.Sources.RemoveAt(0);
+        test.TestCode = $$"""
+            using System.Threading;
+            using System.Threading.Tasks;
+            using GrpcSafety.Analyzers.Tests.Fixtures;
+            using Microsoft.Extensions.Hosting;
+
+            public sealed class Worker(Greeter.GreeterClient client) : IHostedService
+            {
+                {{start}}(CancellationToken cancellationToken)
+                {
+                    {|#0:client.SayHello(new HelloRequest())|};
+                    return Task.CompletedTask;
+                }
+
+                public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+            }
+            """;
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -60,9 +161,12 @@ public sealed class RetryClientFactoryTests
         // Arrange
         var test = CreateTest("client.SayHello(new HelloRequest());");
         test.TestState.Sources.RemoveAt(0);
-        test.TestCode = "using Grpc.Net.Client.Configuration;\n" + GrpcHandlerSource.Wrap(
-            "client.SayHello(request, deadline: context.Deadline);",
-            constructor: "(Greeter.GreeterClient client)");
+        test.TestCode =
+            "using Grpc.Net.Client.Configuration;\n"
+            + GrpcHandlerSource.Wrap(
+                "client.SayHello(request, deadline: context.Deadline);",
+                constructor: "(Greeter.GreeterClient client)"
+            );
 
         // Act
         var verification = test.RunAsync();
@@ -77,11 +181,15 @@ public sealed class RetryClientFactoryTests
         // Arrange
         var test = CreateTest("client.SayHello(new HelloRequest());");
         test.TestState.Sources.RemoveAt(0);
-        test.TestCode = "using Grpc.Net.Client.Configuration;\n" + GrpcHandlerSource.Wrap(
-            "{|#0:client.SayHello(request)|};",
-            constructor: "(Greeter.GreeterClient client)");
+        test.TestCode =
+            "using Grpc.Net.Client.Configuration;\n"
+            + GrpcHandlerSource.Wrap(
+                "{|#0:client.SayHello(request)|};",
+                constructor: "(Greeter.GreeterClient client)"
+            );
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0));
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -112,7 +220,8 @@ public sealed class RetryClientFactoryTests
         test.TestState.Sources.RemoveAt(0);
         test.TestCode = GrpcHandlerSource.Wrap(
             "client.SayHello(request);",
-            constructor: "(Greeter.GreeterClient client)");
+            constructor: "(Greeter.GreeterClient client)"
+        );
         test.Configure("dotnet_diagnostic.GRPC002.severity = none");
 
         // Act
@@ -122,33 +231,44 @@ public sealed class RetryClientFactoryTests
         await verification;
     }
 
-    private static GrpcAnalyzerTest CreateTest(string body, string extension = "", bool hedging = false)
+    private static GrpcAnalyzerTest CreateTest(
+        string body,
+        string extension = "",
+        bool hedging = false
+    )
     {
         var test = new GrpcAnalyzerTest
         {
             TestCode = $$"""
-                         using GrpcSafety.Analyzers.Tests.Fixtures;
+                using GrpcSafety.Analyzers.Tests.Fixtures;
 
-                         public sealed class Caller(Greeter.GreeterClient client)
-                         {
-                             public void Send()
-                             {
-                                 {{body}}
-                             }
-                         }
-                         """
+                public sealed class Caller(Greeter.GreeterClient client)
+                {
+                    public void Send()
+                    {
+                        {{body}}
+                    }
+                }
+                """,
         };
         test.AddClientFactoryReferences();
         var registration = RetryTestSource.Wrap(
-            RetryCallSource.DefaultMethod(hedging ? RetryTestSource.Hedging : RetryTestSource.Retry),
-            factory: true);
+            RetryCallSource.DefaultMethod(
+                hedging ? RetryTestSource.Hedging : RetryTestSource.Retry
+            ),
+            factory: true
+        );
         registration = registration.Replace(
             "services.AddGrpcClient<Greeter.GreeterClient>()",
-            "services.AddGrpcClient<Greeter.GreeterClient>()" + extension);
+            "services.AddGrpcClient<Greeter.GreeterClient>()" + extension
+        );
         test.TestState.Sources.Add(("Registration.cs", registration));
         test.TestState.Sources.Add(
-            ("OpaqueInterceptor.cs",
-                "public sealed class OpaqueInterceptor : Grpc.Core.Interceptors.Interceptor { }"));
+            (
+                "OpaqueInterceptor.cs",
+                "public sealed class OpaqueInterceptor : Grpc.Core.Interceptors.Interceptor { }"
+            )
+        );
         return test;
     }
 }

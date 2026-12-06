@@ -1,5 +1,4 @@
 using GrpcSafety.Analyzers.Analysis;
-using GrpcSafety.Analyzers.Configuration;
 using Xunit;
 
 namespace GrpcSafety.Analyzers.Tests;
@@ -17,10 +16,10 @@ public sealed class DiagnosticPriorityTests
         // Act
         var classification = CallSafetyClassifier.Classify(
             ProtectionState.Unprotected,
-            ClientConfiguration.WithoutCentralDeadline,
             ProtectionState.Unprotected,
-            retry,
-            default);
+            true,
+            retry
+        );
 
         // Assert
         Assert.Equal(DiagnosticIds.MissingDeadlinePropagation, classification.Diagnostic?.Id);
@@ -35,10 +34,10 @@ public sealed class DiagnosticPriorityTests
         // Act
         var classification = CallSafetyClassifier.Classify(
             ProtectionState.Unprotected,
-            ClientConfiguration.WithoutCentralDeadline,
-            ProtectionState.Unknown,
-            retry,
-            default);
+            ProtectionState.Unprotected,
+            false,
+            retry
+        );
 
         // Assert
         Assert.Equal(DiagnosticIds.RetryWithoutDeadline, classification.Diagnostic?.Id);
@@ -53,10 +52,10 @@ public sealed class DiagnosticPriorityTests
         // Act
         var classification = CallSafetyClassifier.Classify(
             ProtectionState.Protected,
-            ClientConfiguration.Unresolved,
             ProtectionState.Unknown,
-            retry,
-            default);
+            false,
+            retry
+        );
 
         // Assert
         Assert.Null(classification.Diagnostic);
@@ -71,10 +70,10 @@ public sealed class DiagnosticPriorityTests
         // Act
         var classification = CallSafetyClassifier.Classify(
             ProtectionState.Unknown,
-            ClientConfiguration.WithoutCentralDeadline,
-            ProtectionState.Unknown,
-            retry,
-            default);
+            ProtectionState.Unprotected,
+            false,
+            retry
+        );
 
         // Assert
         Assert.Null(classification.Diagnostic);
@@ -89,10 +88,10 @@ public sealed class DiagnosticPriorityTests
         // Act
         var classification = CallSafetyClassifier.Classify(
             ProtectionState.Protected,
-            ClientConfiguration.Unresolved,
             ProtectionState.Unknown,
-            retry,
-            default);
+            false,
+            retry
+        );
 
         // Assert
         Assert.Equal(ProtectionState.Unprotected, classification.Retry);
@@ -103,15 +102,15 @@ public sealed class DiagnosticPriorityTests
     public void FiniteDeadlineSatisfiesDeadlinePropagationRequirement()
     {
         // Arrange
-        var configuration = ClientConfiguration.Unresolved;
+        var deadline = ProtectionState.Protected;
 
         // Act
         var classification = CallSafetyClassifier.Classify(
-            ProtectionState.Protected,
-            configuration,
-            ProtectionState.Unprotected,
-            RetrySafety.Unknown,
-            default);
+            deadline,
+            ProtectionState.Unknown,
+            true,
+            RetrySafety.Unknown
+        );
 
         // Assert
         Assert.Equal(ProtectionState.Protected, classification.DeadlinePropagation);

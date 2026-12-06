@@ -1,6 +1,5 @@
 using System;
 using GrpcSafety.Analyzers.Analysis;
-using GrpcSafety.Analyzers.Configuration;
 using Xunit;
 
 namespace GrpcSafety.Analyzers.Tests;
@@ -8,52 +7,46 @@ namespace GrpcSafety.Analyzers.Tests;
 public sealed class CallSafetyClassifierTests
 {
     [Theory]
-    [InlineData("Unknown", "Unknown", false, false)]
-    [InlineData("Unprotected", "Unknown", false, false)]
-    [InlineData("Unknown", "Unprotected", true, false)]
-    [InlineData("Unknown", "Unknown", false, true)]
-    [InlineData("Unprotected", "Unknown", true, true)]
-    [InlineData("Protected", "Unknown", false, false)]
-    [InlineData("Protected", "Unknown", false, true)]
-    [InlineData("Unknown", "Protected", true, false)]
-    [InlineData("Unprotected", "Protected", true, false)]
+    [InlineData("Unknown", "Unknown")]
+    [InlineData("Unprotected", "Unknown")]
+    [InlineData("Unknown", "Unprotected")]
+    [InlineData("Protected", "Unknown")]
+    [InlineData("Unknown", "Protected")]
+    [InlineData("Unprotected", "Protected")]
     public void UnknownOrProtectedEvidenceDoesNotReport(
         string explicitDeadline,
-        string centralDeadline,
-        bool registrationResolved,
-        bool strict)
+        string inheritedDeadline
+    )
     {
         // Arrange
         var deadline = Enum.Parse<ProtectionState>(explicitDeadline);
-        var configuration = new ClientConfiguration(registrationResolved, Enum.Parse<ProtectionState>(centralDeadline));
+        var inherited = Enum.Parse<ProtectionState>(inheritedDeadline);
 
         // Act
         var classification = CallSafetyClassifier.Classify(
             deadline,
-            configuration,
-            ProtectionState.Unknown,
-            RetrySafety.Unknown,
-            new GrpcSafetyOptions(strict));
+            inherited,
+            false,
+            RetrySafety.Unknown
+        );
 
         // Assert
         Assert.Null(classification.Diagnostic);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ConfirmedAbsenceReportsMissingDeadline(bool strict)
+    [Fact]
+    public void ConfirmedAbsenceReportsMissingDeadline()
     {
         // Arrange
-        var configuration = ClientConfiguration.WithoutCentralDeadline;
+        var deadline = ProtectionState.Unprotected;
 
         // Act
         var classification = CallSafetyClassifier.Classify(
+            deadline,
             ProtectionState.Unprotected,
-            configuration,
-            ProtectionState.Unknown,
-            RetrySafety.Unknown,
-            new GrpcSafetyOptions(strict));
+            false,
+            RetrySafety.Unknown
+        );
 
         // Assert
         Assert.Equal(ProtectionState.Unprotected, classification.Deadline);
@@ -64,11 +57,11 @@ public sealed class CallSafetyClassifierTests
     public void DefaultEvidenceIsUnknown()
     {
         // Arrange
-        var configuration = default(ClientConfiguration);
+        var deadline = default(ProtectionState);
         var retry = default(RetrySafety);
 
         // Act
-        var classification = CallSafetyClassifier.Classify(default, configuration, default, retry, default);
+        var classification = CallSafetyClassifier.Classify(deadline, default, false, retry);
 
         // Assert
         Assert.Equal(ProtectionState.Unknown, classification.Deadline);
