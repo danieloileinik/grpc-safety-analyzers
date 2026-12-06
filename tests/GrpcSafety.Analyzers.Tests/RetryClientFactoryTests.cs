@@ -164,7 +164,7 @@ public sealed class RetryClientFactoryTests
         test.TestCode =
             "using Grpc.Net.Client.Configuration;\n"
             + GrpcHandlerSource.Wrap(
-                "client.SayHello(request, deadline: context.Deadline);",
+                "client.SayHello(request, deadline: context.Deadline, cancellationToken: context.CancellationToken);",
                 constructor: "(Greeter.GreeterClient client)"
             );
 

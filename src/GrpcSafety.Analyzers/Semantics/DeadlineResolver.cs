@@ -7,103 +7,39 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace GrpcSafety.Analyzers.Semantics;
 
-internal sealed class DeadlineResolver(GrpcSymbols symbols)
+internal sealed class DeadlineResolver(GrpcSymbols symbols, LocalValueResolver locals)
 {
-    private readonly LocalValueResolver _locals = new(symbols.Compilation);
+    private readonly LocalValueResolver _locals = locals;
 
-    public ProtectionState Resolve(GrpcCall call, IParameterSymbol? context, CancellationToken cancellationToken)
+    public ProtectionState Resolve(CallArguments arguments, IParameterSymbol? context, CancellationToken cancellationToken)
     {
-        var arguments = call.Invocation.Arguments;
-        var deadline = arguments.FirstOrDefault(argument =>
-            argument.Parameter is { Name: "deadline" } parameter && GrpcSymbols.IsNullableDateTime(parameter.Type));
-        if (deadline is not null) return ResolveDateTime(deadline.Value, context, cancellationToken);
+        if (arguments.Deadline is not { } argument)
+            return ProtectionState.Unknown;
 
-        var options =
-            arguments.FirstOrDefault(argument => GrpcSymbols.Is(argument.Parameter?.Type, symbols.CallOptions));
-        return options is null
-            ? ProtectionState.Unknown
-            : ResolveCallOptions(options.Value, context, cancellationToken);
-    }
-
-    internal static IOperation? Unwrap(IOperation? operation)
-    {
-        while (operation is IConversionOperation { OperatorMethod: null } conversion) operation = conversion.Operand;
-
-        return operation;
-    }
-
-    private ProtectionState ResolveCallOptions(
-        IOperation operation,
-        IParameterSymbol? context,
-        CancellationToken cancellationToken,
-        int depth = 0)
-    {
-        if (depth > 32) return ProtectionState.Unknown;
-        operation = _locals.Resolve(operation, cancellationToken);
-        if (operation is IDefaultValueOperation) return ProtectionState.Unprotected;
-
-        if (operation is IInvocationOperation { TargetMethod.Name: "WithDeadline" } invocation
-            && GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.CallOptions)
-            && invocation.Arguments.Length is 1)
-        {
-            var deadline = ResolveDateTime(invocation.Arguments[0].Value, context, cancellationToken);
-            if (deadline is ProtectionState.Protected) return deadline;
-
-            // An opaque CallOptions instance may carry a ContextPropagationToken that supplies a deadline.
-            return deadline is ProtectionState.Unprotected
-                   && invocation.Instance is not null
-                   && HasKnownAbsentContextPropagationToken(invocation.Instance, cancellationToken)
-                ? ProtectionState.Unprotected
-                : ProtectionState.Unknown;
-        }
-
-        if (operation is IInvocationOperation { Instance: { } receiver } preserving
-            && GrpcSymbols.Is(preserving.TargetMethod.ContainingType, symbols.CallOptions)
-            && preserving.TargetMethod.Name is "WithCancellationToken" or "WithHeaders" or "WithWriteOptions"
-                or "WithCredentials" or "WithWaitForReady")
-            return ResolveCallOptions(receiver, context, cancellationToken, depth + 1);
-
-        if (operation is not IObjectCreationOperation { Initializer: null } creation) return ProtectionState.Unknown;
-
-        var explicitDeadline = creation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter?.Name is "deadline");
-        var state = explicitDeadline is null
-            ? ProtectionState.Unprotected
-            : ResolveDateTime(explicitDeadline.Value, context, cancellationToken);
-        if (state is ProtectionState.Protected) return state;
-
-        var contextPropagationToken = creation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter?.Name is "propagationToken");
-        return contextPropagationToken is not null && contextPropagationToken.Value.ConstantValue is not
-            { HasValue: true, Value: null }
+        var state = argument.Value is { } value
+            ? ResolveDateTime(value, context, cancellationToken)
+            : ProtectionState.Unprotected;
+        return state is ProtectionState.Unprotected && !arguments.HasKnownAbsentPropagationToken
             ? ProtectionState.Unknown
             : state;
     }
 
-    private bool HasKnownAbsentContextPropagationToken(IOperation operation, CancellationToken cancellationToken)
+    internal static IOperation? Unwrap(IOperation? operation)
     {
-        operation = _locals.Resolve(operation, cancellationToken);
-        var depth = 0;
-        while (operation is IInvocationOperation
-               {
-                   TargetMethod.Name: "WithDeadline" or "WithCancellationToken" or "WithHeaders" or "WithWriteOptions"
-                   or "WithCredentials" or "WithWaitForReady",
-                   Instance: { } instance
-               } invocation
-               && GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.CallOptions))
+        while (true)
         {
-            if (++depth > 32) return false;
-            operation = _locals.Resolve(instance, cancellationToken);
+            switch (operation)
+            {
+                case IConversionOperation { OperatorMethod: null } conversion:
+                    operation = conversion.Operand;
+                    break;
+                case IParenthesizedOperation parenthesized:
+                    operation = parenthesized.Operand;
+                    break;
+                default:
+                    return operation;
+            }
         }
-
-        if (operation is IDefaultValueOperation) return true;
-
-        if (operation is not IObjectCreationOperation { Initializer: null } creation) return false;
-
-        var contextPropagationToken = creation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter?.Name is "propagationToken");
-        return contextPropagationToken is null || contextPropagationToken.Value.ConstantValue is
-            { HasValue: true, Value: null };
     }
 
     private ProtectionState ResolveDateTime(IOperation operation,

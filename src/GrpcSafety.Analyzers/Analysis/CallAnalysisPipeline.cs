@@ -12,7 +12,10 @@ internal sealed class CallAnalysisPipeline
     private readonly IClientConfigurationResolver _clientConfigurations;
     private readonly IRetryPolicyResolver _retryPolicies;
     private readonly RpcHandlerRecognizer _handlers;
+    private readonly LocalValueResolver _locals;
+    private readonly CallArgumentResolver _arguments;
     private readonly DeadlineResolver _deadlines;
+    private readonly CancellationTokenResolver _cancellation;
 
     public CallAnalysisPipeline(
         GrpcSymbols symbols,
@@ -26,7 +29,10 @@ internal sealed class CallAnalysisPipeline
         );
         _retryPolicies = new RetryPolicyResolver(symbols);
         _handlers = new RpcHandlerRecognizer(symbols);
-        _deadlines = new DeadlineResolver(symbols);
+        _locals = new LocalValueResolver(symbols.Compilation);
+        _arguments = new CallArgumentResolver(symbols, _locals);
+        _deadlines = new DeadlineResolver(symbols, _locals);
+        _cancellation = new CancellationTokenResolver(symbols, _locals);
     }
 
     public CallSafetyClassification Analyze(
@@ -40,7 +46,12 @@ internal sealed class CallAnalysisPipeline
         var parent = _handlers.FindContext(enclosing, cancellationToken);
         var inheritedDeadline = ResolveInheritedDeadline(configuration, enclosing, parent, options);
 
-        var deadline = _deadlines.Resolve(call, parent, cancellationToken);
+        var arguments = _arguments.Resolve(call, cancellationToken);
+        var deadline = _deadlines.Resolve(arguments, parent, cancellationToken);
+        var missingCancellation =
+            parent is not null
+            && configuration.ContextPropagation is ProtectionState.Unprotected
+            && _cancellation.IsDefinitelyMissing(arguments, cancellationToken);
         var retry = _retryPolicies.Resolve(
             call,
             configuration,
@@ -52,7 +63,8 @@ internal sealed class CallAnalysisPipeline
             deadline,
             inheritedDeadline,
             parent is not null,
-            retry
+            retry,
+            missingCancellation
         );
     }
 

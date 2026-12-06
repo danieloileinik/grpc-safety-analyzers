@@ -18,7 +18,8 @@ public sealed class DiagnosticPriorityTests
             ProtectionState.Unprotected,
             ProtectionState.Unprotected,
             true,
-            retry
+            retry,
+            missingCancellation: true
         );
 
         // Assert
