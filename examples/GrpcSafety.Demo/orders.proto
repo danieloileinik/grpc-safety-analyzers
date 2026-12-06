@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package demo.orders;
+option csharp_namespace = "GrpcSafety.Demo";
+
+service Orders {
+  rpc GetInvoice(OrderRequest) returns (OrderReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc ChargeCard(OrderRequest) returns (OrderReply);
+  rpc ForwardOrder(OrderRequest) returns (OrderReply);
+}
+
+message OrderRequest {
+  string order_id = 1;
+}
+
+message OrderReply {
+  string order_id = 1;
+}

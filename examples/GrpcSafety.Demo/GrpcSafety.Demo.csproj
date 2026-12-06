@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);GRPC001;GRPC002;GRPC003;GRPC004;GRPC005;GRPC006</WarningsNotAsErrors>
+    <DefineConstants Condition="'$(ShowFixedExamples)' == 'true'">$(DefineConstants);FIXED_EXAMPLES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf"/>
+    <PackageReference Include="Grpc.Net.Client"/>
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all"/>
+    <Protobuf Include="orders.proto" GrpcServices="Both"/>
+    <AdditionalFiles Include="orders.proto"/>
+  </ItemGroup>
+  <ItemGroup Condition="'$(AnalyzerPackageVersion)' == ''">
+    <ProjectReference Include="../../src/GrpcSafety.Analyzers/GrpcSafety.Analyzers.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="Analyzer"/>
+    <ProjectReference Include="../../src/GrpcSafety.Analyzers.CodeFixes/GrpcSafety.Analyzers.CodeFixes.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="Analyzer"/>
+  </ItemGroup>
+  <ItemGroup Condition="'$(AnalyzerPackageVersion)' != ''">
+    <PackageReference Include="GrpcSafety.Analyzers" VersionOverride="$(AnalyzerPackageVersion)" PrivateAssets="all"/>
+  </ItemGroup>
+</Project>
