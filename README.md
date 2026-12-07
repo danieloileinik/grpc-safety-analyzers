@@ -4,20 +4,6 @@ Roslyn analyzer for C# gRPC clients. It detects missing or invalid deadlines,
 lost parent cancellation, and retry or hedging policies that can repeat an RPC
 without a time limit or confirmed idempotency.
 
-## Demo
-
-From the repository root, use the .NET 10 SDK to build the
-[demo](examples/GrpcSafety.Demo). The first build shows GRPC001 through GRPC006.
-The second builds the corrected examples. Both builds work without a gRPC server.
-
-```sh
-dotnet build examples/GrpcSafety.Demo
-dotnet build examples/GrpcSafety.Demo -p:ShowFixedExamples=true
-```
-
-Run `bash examples/GrpcSafety.Demo/verify-package.sh` to check both variants
-with a fresh NuGet package.
-
 ## Rules
 
 | Rule | Reports when | Fix |
@@ -36,7 +22,7 @@ unresolved.
 
 ## Install the preview
 
-Build version **0.1.0-alpha.5** with the .NET 10 SDK selected by `global.json`.
+Build version **0.2.0** with the .NET 10 SDK selected by `global.json`.
 The package uses Roslyn 4.14.
 
 ```sh
@@ -262,6 +248,20 @@ Clients using `SuppressContextNotFoundErrors = true` need an explicit deadline
 in `BackgroundService.ExecuteAsync` or an `IHostedService` lifecycle method.
 Ordinary methods can run inside or outside an RPC context, so their context
 remains unresolved.
+
+## Demo
+
+From the repository root, use the .NET 10 SDK to build the
+[demo](examples/GrpcSafety.Demo). The first build shows GRPC001 through GRPC006.
+The second builds the corrected examples. Both builds work without a gRPC server.
+
+```sh
+dotnet build examples/GrpcSafety.Demo
+dotnet build examples/GrpcSafety.Demo -p:ShowFixedExamples=true
+```
+
+Run `bash examples/GrpcSafety.Demo/verify-package.sh` to check both variants
+with a fresh NuGet package.
 
 ## Analysis limits
 
