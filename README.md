@@ -1,6 +1,6 @@
 # GrpcSafety.Analyzers
 
-Roslyn analyzer for C# gRPC clients. It detects missing or invalid deadlines,
+A Roslyn analyzer for C# gRPC clients. It detects missing or invalid deadlines,
 lost parent cancellation, and retry or hedging policies that can repeat an RPC
 without a time limit or confirmed idempotency.
 
@@ -19,56 +19,6 @@ Call protection warnings follow this priority
 **GRPC006 > GRPC002 > GRPC005 > GRPC004 > GRPC001**. GRPC003 can appear alongside
 them. The analyzer may stay silent when client setup or call arguments are
 unresolved.
-
-## Install the preview
-
-Build version **0.2.0** with the .NET 10 SDK selected by `global.json`.
-The package uses Roslyn 4.14.
-
-```sh
-dotnet pack src/GrpcSafety.Analyzers/GrpcSafety.Analyzers.csproj \
-  --configuration Release --output artifacts/packages
-```
-
-Add the package to your gRPC client project's `.csproj` alongside its existing
-gRPC references.
-
-```xml
-<ItemGroup>
-  <PackageReference Include="GrpcSafety.Analyzers"
-                    Version="0.1.0-alpha.5"
-                    PrivateAssets="all" />
-</ItemGroup>
-```
-
-From the repository root, restore and build the client project.
-
-```sh
-dotnet restore /path/to/Client.csproj \
-  --source "$PWD/artifacts/packages" --source https://api.nuget.org/v3/index.json
-dotnet build /path/to/Client.csproj --no-restore
-```
-
-## Configure warnings
-
-Rules default to `warning`. Use `error` to fail the build or `none` to disable
-a rule. Diagnostic priority applies before these settings.
-
-```editorconfig
-[*.cs]
-dotnet_diagnostic.GRPC001.severity = warning
-dotnet_diagnostic.GRPC002.severity = warning
-dotnet_diagnostic.GRPC003.severity = warning
-dotnet_diagnostic.GRPC004.severity = warning
-dotnet_diagnostic.GRPC005.severity = warning
-dotnet_diagnostic.GRPC006.severity = warning
-grpc_safety.strict = false
-```
-
-`grpc_safety.strict = true` assumes clients with unresolved registrations lack
-central deadline protection. An omitted deadline then triggers GRPC002 inside an
-RPC handler or GRPC001 elsewhere. This can flag clients configured in another
-project. GRPC005 still requires a resolved setup.
 
 ## Deadline examples
 
@@ -248,6 +198,57 @@ Clients using `SuppressContextNotFoundErrors = true` need an explicit deadline
 in `BackgroundService.ExecuteAsync` or an `IHostedService` lifecycle method.
 Ordinary methods can run inside or outside an RPC context, so their context
 remains unresolved.
+
+## Install the preview
+
+Build version **0.2.0** with the .NET 10 SDK selected by `global.json`.
+The package uses Roslyn 4.14.
+
+```sh
+dotnet pack src/GrpcSafety.Analyzers/GrpcSafety.Analyzers.csproj \
+  --configuration Release --output artifacts/packages
+```
+
+Add the package to your gRPC client project's `.csproj` alongside its existing
+gRPC references.
+
+```xml
+<ItemGroup>
+  <PackageReference Include="GrpcSafety.Analyzers"
+                    Version="0.2.0"
+                    PrivateAssets="all" />
+</ItemGroup>
+```
+
+From the repository root, restore and build the client project.
+
+```sh
+dotnet restore /path/to/Client.csproj \
+  --source "$PWD/artifacts/packages" --source https://api.nuget.org/v3/index.json
+dotnet build /path/to/Client.csproj --no-restore
+```
+
+## Configure warnings
+
+Rules default to `warning`. Use `error` to fail the build or `none` to disable
+a rule. Diagnostic priority applies before these settings.
+
+```editorconfig
+[*.cs]
+dotnet_diagnostic.GRPC001.severity = warning
+dotnet_diagnostic.GRPC002.severity = warning
+dotnet_diagnostic.GRPC003.severity = warning
+dotnet_diagnostic.GRPC004.severity = warning
+dotnet_diagnostic.GRPC005.severity = warning
+dotnet_diagnostic.GRPC006.severity = warning
+grpc_safety.strict = false
+```
+
+`grpc_safety.strict = true` assumes clients with unresolved registrations lack
+central deadline protection. An omitted deadline then triggers GRPC002 inside an
+RPC handler or GRPC001 elsewhere. This can flag clients configured in another
+project. GRPC005 still requires a resolved setup.
+
 
 ## Demo
 
