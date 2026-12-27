@@ -20,10 +20,13 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
 {
     public override ImmutableArray<string> FixableDiagnosticIds =>
         [
+            DiagnosticIds.MissingDeadline,
             DiagnosticIds.MissingDeadlinePropagation,
+            DiagnosticIds.RetryWithoutDeadline,
             DiagnosticIds.MissingCancellationPropagation,
             DiagnosticIds.InvalidDeadlineKind,
             DiagnosticIds.IgnoredCallOptions,
+            DiagnosticIds.BlockingCall,
         ];
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
@@ -73,38 +76,151 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
                 node is not InvocationExpressionSyntax invocation
                 || model.GetOperation(invocation, context.CancellationToken)
                     is not IInvocationOperation call
-                || FindContextParameter(
-                    diagnostic,
-                    root,
-                    invocation,
-                    model,
-                    context.CancellationToken
-                )
-                    is not { } parent
             )
                 continue;
 
-            var isDeadline = diagnostic.Id is DiagnosticIds.MissingDeadlinePropagation;
-            var replacement = AddContextArgument(
+            if (diagnostic.Id is DiagnosticIds.BlockingCall)
+            {
+                RegisterAwait(context, diagnostic, root, invocation, model);
+                continue;
+            }
+
+            RegisterArgument(context, diagnostic, root, invocation, call, model);
+        }
+    }
+
+    private static void RegisterArgument(
+        CodeFixContext context,
+        Diagnostic diagnostic,
+        SyntaxNode root,
+        InvocationExpressionSyntax invocation,
+        IInvocationOperation call,
+        SemanticModel model
+    )
+    {
+        var isCancellation = diagnostic.Id is DiagnosticIds.MissingCancellationPropagation;
+        ExpressionSyntax? value;
+        string title;
+        if (
+            diagnostic.Properties.TryGetValue(DiagnosticProperties.DeadlineSeconds, out var seconds)
+        )
+        {
+            var clock = SyntaxFactory
+                .ParseExpression("global::System.DateTime")
+                .WithAdditionalAnnotations(Simplifier.Annotation);
+            value = SyntaxFactory.InvocationExpression(
+                CallArgumentEditor.Access(CallArgumentEditor.Access(clock, "UtcNow"), "AddSeconds"),
+                SyntaxFactory.ParseArgumentList($"({seconds})")
+            );
+            title = $"Add a deadline of {seconds} seconds";
+        }
+        else
+        {
+            var parent = FindContextParameter(
+                diagnostic,
+                root,
+                invocation,
+                model,
+                context.CancellationToken
+            );
+            value = parent is null
+                ? null
+                : CallArgumentEditor.Access(
+                    parent,
+                    isCancellation ? "CancellationToken" : "Deadline"
+                );
+            title = isCancellation
+                ? "Propagate the parent RPC cancellation token"
+                : "Propagate the parent RPC deadline";
+        }
+
+        if (
+            value is not null
+            && CallArgumentEditor.SetArgument(
                 invocation,
                 call,
                 model,
-                parent,
-                isDeadline ? "Deadline" : "CancellationToken",
-                isDeadline ? "deadline" : "cancellationToken"
+                isCancellation ? "cancellationToken" : "deadline",
+                value
+            )
+                is { } replacement
+        )
+            RegisterReplacement(
+                context,
+                diagnostic,
+                root,
+                invocation,
+                replacement.WithAdditionalAnnotations(Formatter.Annotation),
+                title
             );
-            if (replacement is not null)
-                RegisterReplacement(
-                    context,
-                    diagnostic,
-                    root,
-                    invocation,
-                    replacement.WithAdditionalAnnotations(Formatter.Annotation),
-                    isDeadline
-                        ? "Propagate the parent RPC deadline"
-                        : "Propagate the parent RPC cancellation token"
-                );
-        }
+    }
+
+    private static void RegisterAwait(
+        CodeFixContext context,
+        Diagnostic diagnostic,
+        SyntaxNode root,
+        InvocationExpressionSyntax invocation,
+        SemanticModel model
+    )
+    {
+        // Awaiting a conditional call fails when its receiver is null.
+        if (
+            invocation.Expression is not MemberAccessExpressionSyntax member
+            || !diagnostic.Properties.TryGetValue(
+                DiagnosticProperties.AwaitableMethod,
+                out var method
+            )
+            || invocation
+                .Ancestors()
+                .Any(ancestor => ancestor is CatchFilterClauseSyntax or UnsafeStatementSyntax)
+        )
+            return;
+
+        var call = invocation.WithExpression(
+            member.WithName(
+                member.Name.WithIdentifier(
+                    SyntaxFactory.Identifier(method!).WithTriviaFrom(member.Name.Identifier)
+                )
+            )
+        );
+        if (
+            model
+                .GetSpeculativeSymbolInfo(
+                    invocation.SpanStart,
+                    call,
+                    SpeculativeBindingOption.BindAsExpression
+                )
+                .Symbol
+            is null
+        )
+            return;
+
+        ExpressionSyntax replacement = SyntaxFactory.AwaitExpression(
+            SyntaxFactory.Token(
+                default,
+                SyntaxKind.AwaitKeyword,
+                SyntaxFactory.TriviaList(SyntaxFactory.Space)
+            ),
+            call.WithoutTrivia()
+        );
+        if (
+            invocation.Parent
+                is MemberAccessExpressionSyntax
+                    or ElementAccessExpressionSyntax
+                    or PostfixUnaryExpressionSyntax
+            || invocation.Parent is ConditionalAccessExpressionSyntax access
+                && access.Expression == invocation
+        )
+            replacement = SyntaxFactory.ParenthesizedExpression(replacement);
+
+        RegisterReplacement(
+            context,
+            diagnostic,
+            root,
+            invocation,
+            replacement.WithTriviaFrom(invocation).WithAdditionalAnnotations(Formatter.Annotation),
+            "Await the asynchronous call"
+        );
     }
 
     private static void RegisterOptionsAssignment(
@@ -210,110 +326,6 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             ? name
             : null;
     }
-
-    private static InvocationExpressionSyntax? AddContextArgument(
-        InvocationExpressionSyntax invocation,
-        IInvocationOperation call,
-        SemanticModel model,
-        IdentifierNameSyntax parent,
-        string propertyName,
-        string parameterName
-    )
-    {
-        var value = Access(parent, propertyName);
-        var arguments = invocation.ArgumentList;
-        var argument = call.Arguments.FirstOrDefault(item => item.Parameter?.Name == parameterName);
-        if (argument is { IsImplicit: true })
-        {
-            arguments = arguments.AddArguments(
-                SyntaxFactory.Argument(value).WithNameColon(SyntaxFactory.NameColon(parameterName))
-            );
-        }
-        else if (argument?.Syntax is ArgumentSyntax explicitArgument)
-        {
-            arguments = arguments.ReplaceNode(
-                explicitArgument,
-                explicitArgument.WithExpression(value.WithTriviaFrom(explicitArgument.Expression))
-            );
-        }
-        else
-        {
-            var callOptions = model.Compilation.GetTypeByMetadataName("Grpc.Core.CallOptions");
-            var options = call.Arguments.FirstOrDefault(item =>
-                item.Parameter is not null
-                && SymbolEqualityComparer.Default.Equals(item.Parameter.Type, callOptions)
-            );
-            if (options?.Syntax is not ArgumentSyntax optionsArgument)
-                return null;
-
-            var expression = optionsArgument.Expression;
-            var receiver = AsReceiver(expression);
-            var withValue = SyntaxFactory
-                .InvocationExpression(
-                    Access(receiver, "With" + propertyName),
-                    SyntaxFactory.ArgumentList(
-                        SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(value))
-                    )
-                )
-                .WithTriviaFrom(expression);
-            arguments = arguments.ReplaceNode(
-                optionsArgument,
-                optionsArgument.WithExpression(withValue)
-            );
-        }
-
-        var replacement = invocation.WithArgumentList(arguments);
-        if (invocation.Expression is MemberBindingExpressionSyntax)
-            return replacement;
-
-        var target = model
-            .GetSpeculativeSymbolInfo(
-                invocation.SpanStart,
-                replacement,
-                SpeculativeBindingOption.BindAsExpression
-            )
-            .Symbol;
-        return SymbolEqualityComparer.Default.Equals(target, call.TargetMethod)
-            ? replacement
-            : null;
-    }
-
-    private static ExpressionSyntax AsReceiver(ExpressionSyntax expression)
-    {
-        var receiver = expression.WithoutTrivia();
-        var optionsType = SyntaxFactory
-            .ParseTypeName("global::Grpc.Core.CallOptions")
-            .WithAdditionalAnnotations(Simplifier.Annotation);
-        return receiver switch
-        {
-            ImplicitObjectCreationExpressionSyntax creation =>
-                SyntaxFactory.ObjectCreationExpression(
-                    optionsType,
-                    creation.ArgumentList,
-                    creation.Initializer
-                ),
-            LiteralExpressionSyntax literal
-                when literal.IsKind(SyntaxKind.DefaultLiteralExpression) =>
-                SyntaxFactory.DefaultExpression(optionsType),
-            IdentifierNameSyntax
-            or MemberAccessExpressionSyntax
-            or InvocationExpressionSyntax
-            or ElementAccessExpressionSyntax
-            or ObjectCreationExpressionSyntax
-            or ParenthesizedExpressionSyntax
-            or DefaultExpressionSyntax => receiver,
-            _ => SyntaxFactory
-                .ParenthesizedExpression(receiver)
-                .WithAdditionalAnnotations(Simplifier.Annotation),
-        };
-    }
-
-    private static MemberAccessExpressionSyntax Access(ExpressionSyntax receiver, string name) =>
-        SyntaxFactory.MemberAccessExpression(
-            SyntaxKind.SimpleMemberAccessExpression,
-            receiver,
-            SyntaxFactory.IdentifierName(name)
-        );
 
     private static MemberAccessExpressionSyntax? FindLocalClock(IOperation? operation)
     {

@@ -76,6 +76,15 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                                 DiagnosticProperties.ParentContextPosition,
                                 position.ToString(CultureInfo.InvariantCulture)
                             );
+                        else if (
+                            diagnostic.Id
+                            is DiagnosticIds.MissingDeadline
+                                or DiagnosticIds.RetryWithoutDeadline
+                        )
+                            properties = properties.Add(
+                                DiagnosticProperties.DeadlineSeconds,
+                                options.DeadlineSeconds.ToString(CultureInfo.InvariantCulture)
+                            );
 
                         operation.ReportDiagnostic(
                             Diagnostic.Create(
@@ -100,6 +109,10 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                             Diagnostic.Create(
                                 DiagnosticDescriptors.BlockingCall,
                                 location,
+                                ImmutableDictionary<string, string?>.Empty.Add(
+                                    DiagnosticProperties.AwaitableMethod,
+                                    alternative
+                                ),
                                 alternative
                             )
                         );

@@ -10,6 +10,7 @@ using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
 using Xunit;
 
 namespace GrpcSafety.Analyzers.Tests;
@@ -227,7 +228,199 @@ public sealed class GrpcSafetyCodeFixTests
         Assert.Empty(await AnalyzeAsync(updated));
     }
 
-    private static async Task<Document> CreateDocumentAsync(AdhocWorkspace workspace, string source)
+    [Theory]
+    [InlineData("", "request", "request, deadline: DateTime.UtcNow.AddSeconds(30)")]
+    [InlineData("", "request, deadline: null", "request, deadline: DateTime.UtcNow.AddSeconds(30)")]
+    [InlineData(
+        "",
+        "request, new CallOptions()",
+        "request, new CallOptions().WithDeadline(DateTime.UtcNow.AddSeconds(30))"
+    )]
+    [InlineData(
+        "grpc_safety.deadline_seconds = 5",
+        "request",
+        "request, deadline: DateTime.UtcNow.AddSeconds(5)"
+    )]
+    [InlineData(
+        "grpc_safety.deadline_seconds = 0",
+        "request",
+        "request, deadline: DateTime.UtcNow.AddSeconds(30)"
+    )]
+    public async Task MissingDeadlineFixAddsATimeout(
+        string configuration,
+        string arguments,
+        string expected
+    )
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var document = await CreateDocumentAsync(
+            workspace,
+            GrpcTestSource.Wrap(
+                $"{GrpcTestSource.DirectClient}.SayHello({arguments});",
+                "HelloRequest request"
+            ),
+            configuration
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+
+        // Act
+        var updated = await ApplyFixAsync(document, diagnostic);
+
+        // Assert
+        Assert.Equal(DiagnosticIds.MissingDeadline, diagnostic.Id);
+        Assert.NotNull(updated);
+        Assert.Contains($".SayHello({expected});", (await updated.GetTextAsync()).ToString());
+        Assert.Empty(await AnalyzeAsync(updated));
+    }
+
+    [Fact]
+    public async Task RetriedCallFixAddsATimeout()
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var client = RetryCallSource.Client(RetryCallSource.DefaultMethod());
+        var document = await CreateDocumentAsync(
+            workspace,
+            RetryCallSource.Wrap($"{client}.SayHello(new HelloRequest());")
+        );
+        var diagnostic = Assert.Single(
+            await AnalyzeAsync(document),
+            diagnostic => diagnostic.Id is DiagnosticIds.RetryWithoutDeadline
+        );
+
+        // Act
+        var updated = await ApplyFixAsync(document, diagnostic);
+
+        // Assert
+        Assert.NotNull(updated);
+        Assert.Contains(
+            "deadline: DateTime.UtcNow.AddSeconds(30)",
+            (await updated.GetTextAsync()).ToString()
+        );
+        Assert.DoesNotContain(
+            await AnalyzeAsync(updated),
+            result => result.Id is DiagnosticIds.RetryWithoutDeadline
+        );
+    }
+
+    [Theory]
+    [InlineData("CALL;", "await client.SayHelloAsync(ARGS);")]
+    [InlineData("var reply = CALL;", "var reply = await client.SayHelloAsync(ARGS);")]
+    [InlineData("_ = CALL.Message;", "_ = (await client.SayHelloAsync(ARGS)).Message;")]
+    [InlineData("_ = CALL?.Message;", "_ = (await client.SayHelloAsync(ARGS))?.Message;")]
+    [InlineData(
+        "// Keep\n        CALL; // This",
+        "// Keep\n        await client.SayHelloAsync(ARGS); // This"
+    )]
+    [InlineData("client?.SayHello(ARGS);", null)]
+    [InlineData("try { } catch (Exception) when (CALL is null) { }", null)]
+    public async Task BlockingCallFixAwaitsTheCall(string body, string? expected)
+    {
+        // Arrange
+        const string Arguments = "new HelloRequest(), deadline: DateTime.UtcNow.AddSeconds(5)";
+        using var workspace = new AdhocWorkspace();
+        var document = await CreateDocumentAsync(
+            workspace,
+            $$"""
+            using System;
+            using System.Threading.Tasks;
+            using GrpcSafety.Analyzers.Tests.Fixtures;
+
+            public sealed class Sender(Greeter.GreeterClient client)
+            {
+                public async Task SendAsync()
+                {
+                    await Task.Yield();
+                    {{body.Replace("CALL", "client.SayHello(ARGS)").Replace("ARGS", Arguments)}}
+                }
+            }
+            """
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+
+        // Act
+        var updated = await ApplyFixAsync(document, diagnostic);
+
+        // Assert
+        Assert.Equal(DiagnosticIds.BlockingCall, diagnostic.Id);
+        if (expected is null)
+        {
+            Assert.Null(updated);
+            return;
+        }
+
+        Assert.NotNull(updated);
+        Assert.Contains(
+            expected.Replace("ARGS", Arguments),
+            (await updated.GetTextAsync()).ToString()
+        );
+        Assert.Empty(await AnalyzeAsync(updated));
+    }
+
+    [Fact]
+    public async Task BlockingInvokerFixAwaitsTheCall()
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var document = await CreateDocumentAsync(
+            workspace,
+            """
+            using System;
+            using System.Threading.Tasks;
+            using Grpc.Core;
+            using GrpcSafety.Analyzers.Tests.Fixtures;
+
+            public sealed class Sender(CallInvoker invoker, Method<HelloRequest, HelloReply> method)
+            {
+                public async Task SendAsync(CallOptions options)
+                {
+                    await Task.Yield();
+                    invoker.BlockingUnaryCall<HelloRequest, HelloReply>(method, null, options, new HelloRequest());
+                }
+            }
+            """
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+
+        // Act
+        var updated = await ApplyFixAsync(document, diagnostic);
+
+        // Assert
+        Assert.NotNull(updated);
+        Assert.Contains(
+            "await invoker.AsyncUnaryCall<HelloRequest, HelloReply>(method, null, options, new HelloRequest());",
+            (await updated.GetTextAsync()).ToString()
+        );
+        Assert.Empty(await AnalyzeAsync(updated));
+    }
+
+    private static async Task<Document?> ApplyFixAsync(Document document, Diagnostic diagnostic)
+    {
+        var fixes = new List<CodeAction>();
+        await new GrpcSafetyCodeFixProvider().RegisterCodeFixesAsync(
+            new CodeFixContext(
+                document,
+                diagnostic,
+                (action, _) => fixes.Add(action),
+                CancellationToken.None
+            )
+        );
+        if (fixes.Count == 0)
+            return null;
+
+        var operations = await Assert.Single(fixes).GetOperationsAsync(CancellationToken.None);
+
+        return Assert
+            .Single(operations.OfType<ApplyChangesOperation>())
+            .ChangedSolution.GetDocument(document.Id);
+    }
+
+    private static async Task<Document> CreateDocumentAsync(
+        AdhocWorkspace workspace,
+        string source,
+        string configuration = ""
+    )
     {
         var test = new GrpcAnalyzerTest();
         var references = await test.ReferenceAssemblies.ResolveAsync(
@@ -240,7 +433,12 @@ public sealed class GrpcSafetyCodeFixTests
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
             .WithMetadataReferences(references.AddRange(test.TestState.AdditionalReferences))
-            .AddDocument("Demo.cs", source);
+            .AddAnalyzerConfigDocument(
+                "/.editorconfig",
+                SourceText.From($"root = true\n\n[*.cs]\n{configuration}\n"),
+                filePath: "/.editorconfig"
+            )
+            .Project.AddDocument("Demo.cs", source, filePath: "/Demo.cs");
     }
 
     private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(Document document)
@@ -252,7 +450,7 @@ public sealed class GrpcSafetyCodeFixTests
             diagnostic => diagnostic.Severity is DiagnosticSeverity.Error
         );
         return await compilation
-            .WithAnalyzers([new GrpcSafetyAnalyzer()])
+            .WithAnalyzers([new GrpcSafetyAnalyzer()], document.Project.AnalyzerOptions)
             .GetAnalyzerDiagnosticsAsync();
     }
 }
