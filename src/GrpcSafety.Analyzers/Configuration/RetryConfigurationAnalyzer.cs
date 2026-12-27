@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
@@ -70,6 +72,17 @@ internal sealed class RetryConfigurationAnalyzer(
                     Diagnostic.Create(
                         DiagnosticDescriptors.CappedRetryAttempts,
                         requested.Location,
+                        ImmutableDictionary<string, string?>
+                            .Empty.Add(
+                                DiagnosticProperties.RequestedAttempts,
+                                requested.Count.ToString(CultureInfo.InvariantCulture)
+                            )
+                            .Add(
+                                DiagnosticProperties.AllowedAttempts,
+                                configuration.MaxRetryAttempts?.ToString(
+                                    CultureInfo.InvariantCulture
+                                )
+                            ),
                         requested.Count,
                         configuration.MaxRetryAttempts
                     )
@@ -124,6 +137,10 @@ internal sealed class RetryConfigurationAnalyzer(
                     Diagnostic.Create(
                         DiagnosticDescriptors.UnmatchedRetrySelector,
                         name.Location,
+                        ImmutableDictionary<string, string?>.Empty.Add(
+                            DiagnosticProperties.Selector,
+                            suggestion
+                        ),
                         name.ToString(),
                         suggestion is null ? string.Empty : $"; use '{suggestion}'"
                     )

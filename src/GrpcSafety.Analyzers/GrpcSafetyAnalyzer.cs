@@ -80,6 +80,7 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                             diagnostic.Id
                                 is DiagnosticIds.MissingDeadlinePropagation
                                     or DiagnosticIds.MissingCancellationPropagation
+                                    or DiagnosticIds.UnboundedChildDeadline
                             && classification.ParentContextPosition is { } position
                         )
                             properties = properties.Add(

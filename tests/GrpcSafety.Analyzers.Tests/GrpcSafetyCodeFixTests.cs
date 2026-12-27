@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,10 +7,8 @@ using GrpcSafety.Analyzers.Tests.TestSupport;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Text;
 using Xunit;
+using static GrpcSafety.Analyzers.Tests.TestSupport.CodeFixRunner;
 
 namespace GrpcSafety.Analyzers.Tests;
 
@@ -643,65 +640,5 @@ public sealed class GrpcSafetyCodeFixTests
         Assert.NotNull(updated);
         Assert.Contains(expected, (await updated.GetTextAsync()).ToString());
         Assert.Empty(await AnalyzeAsync(updated));
-    }
-
-    private static async Task<Document?> ApplyFixAsync(Document document, Diagnostic diagnostic)
-    {
-        var fixes = new List<CodeAction>();
-        await new GrpcSafetyCodeFixProvider().RegisterCodeFixesAsync(
-            new CodeFixContext(
-                document,
-                diagnostic,
-                (action, _) => fixes.Add(action),
-                CancellationToken.None
-            )
-        );
-        if (fixes.Count == 0)
-            return null;
-
-        var operations = await Assert.Single(fixes).GetOperationsAsync(CancellationToken.None);
-
-        return Assert
-            .Single(operations.OfType<ApplyChangesOperation>())
-            .ChangedSolution.GetDocument(document.Id);
-    }
-
-    private static async Task<Document> CreateDocumentAsync(
-        AdhocWorkspace workspace,
-        string source,
-        string configuration = ""
-    )
-    {
-        var test = new GrpcAnalyzerTest();
-        test.AddCodeFirstReferences();
-        var references = await test.ReferenceAssemblies.ResolveAsync(
-            LanguageNames.CSharp,
-            CancellationToken.None
-        );
-        return workspace
-            .AddProject("Demo", LanguageNames.CSharp)
-            .WithCompilationOptions(
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
-            )
-            .WithMetadataReferences(references.AddRange(test.TestState.AdditionalReferences))
-            .AddAnalyzerConfigDocument(
-                "/.editorconfig",
-                SourceText.From($"root = true\n\n[*.cs]\n{configuration}\n"),
-                filePath: "/.editorconfig"
-            )
-            .Project.AddDocument("Demo.cs", source, filePath: "/Demo.cs");
-    }
-
-    private static async Task<ImmutableArray<Diagnostic>> AnalyzeAsync(Document document)
-    {
-        var compilation = await document.Project.GetCompilationAsync();
-        Assert.NotNull(compilation);
-        Assert.DoesNotContain(
-            compilation.GetDiagnostics(),
-            diagnostic => diagnostic.Severity is DiagnosticSeverity.Error
-        );
-        return await compilation
-            .WithAnalyzers([new GrpcSafetyAnalyzer()], document.Project.AnalyzerOptions)
-            .GetAnalyzerDiagnosticsAsync();
     }
 }

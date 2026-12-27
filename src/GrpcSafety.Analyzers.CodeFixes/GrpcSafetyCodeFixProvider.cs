@@ -26,7 +26,12 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             DiagnosticIds.MissingCancellationPropagation,
             DiagnosticIds.InvalidDeadlineKind,
             DiagnosticIds.IgnoredCallOptions,
+            DiagnosticIds.ShiftedParentDeadline,
+            DiagnosticIds.UnmatchedRetrySelector,
+            DiagnosticIds.CappedRetryAttempts,
+            DiagnosticIds.ReusedDeadline,
             DiagnosticIds.BlockingCall,
+            DiagnosticIds.UnboundedChildDeadline,
             DiagnosticIds.UnreachableCancellationHandler,
             DiagnosticIds.UnforwardedCancellation,
             DiagnosticIds.UndisposedStream,
@@ -49,93 +54,159 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
         foreach (var diagnostic in context.Diagnostics)
         {
             var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
-            if (diagnostic.Id is DiagnosticIds.IgnoredCallOptions)
+            switch (diagnostic.Id)
             {
-                RegisterOptionsAssignment(context, diagnostic, root, node, model);
-                continue;
-            }
-
-            if (diagnostic.Id is DiagnosticIds.UnreachableCancellationHandler)
-            {
-                if (CancellationHandlerRewriter.Rewrite(node, model) is var (clause, handler))
-                    RegisterReplacement(
-                        context,
-                        diagnostic,
-                        root,
-                        clause,
-                        handler,
+                case DiagnosticIds.IgnoredCallOptions:
+                    RegisterOptionsAssignment(context, diagnostic, root, node, model);
+                    break;
+                case DiagnosticIds.UnreachableCancellationHandler:
+                    Register(
+                        CancellationHandlerRewriter.Rewrite(node, model),
                         "Catch RpcException with StatusCode.Cancelled"
                     );
-                continue;
-            }
-
-            if (diagnostic.Id is DiagnosticIds.UndisposedStream)
-            {
-                if (StreamDeclarationEditor.AddUsing(node) is var (declaration, disposed))
-                    RegisterReplacement(
-                        context,
-                        diagnostic,
-                        root,
-                        declaration,
-                        disposed,
+                    break;
+                case DiagnosticIds.UndisposedStream:
+                    Register(
+                        StreamDeclarationEditor.AddUsing(node),
                         "Dispose the call with a using declaration"
                     );
-                continue;
+                    break;
+                case DiagnosticIds.IncompleteRequestStream:
+                    if (StreamDeclarationEditor.CompleteStream(root, node) is { } completed)
+                        RegisterChange(
+                            context,
+                            diagnostic,
+                            completed,
+                            "Complete the request stream before awaiting the response"
+                        );
+                    break;
+                case DiagnosticIds.InvalidDeadlineKind:
+                    Register(
+                        DeadlineExpressionEditor.UseUtcClock(
+                            model.GetOperation(node, context.CancellationToken)
+                        ),
+                        "Use DateTime.UtcNow"
+                    );
+                    break;
+                case DiagnosticIds.ShiftedParentDeadline:
+                    Register(
+                        DeadlineExpressionEditor.GuardShift(node, model, context.CancellationToken),
+                        "Keep an absent parent deadline unchanged"
+                    );
+                    break;
+                case DiagnosticIds.ReusedDeadline:
+                    Register(
+                        DeadlineExpressionEditor.InlineClock(
+                            node,
+                            model,
+                            context.CancellationToken
+                        ),
+                        "Calculate the deadline for each call"
+                    );
+                    break;
+                case DiagnosticIds.UnboundedChildDeadline:
+                    if (
+                        FindContextParameter(
+                            diagnostic,
+                            root,
+                            node,
+                            model,
+                            context.CancellationToken
+                        ) is
+                        { } parent
+                    )
+                        Register(
+                            DeadlineExpressionEditor.LimitByParent(
+                                node,
+                                parent,
+                                model,
+                                context.CancellationToken
+                            ),
+                            "Limit the deadline by the parent RPC deadline"
+                        );
+                    break;
+                case DiagnosticIds.UnmatchedRetrySelector:
+                    if (Property(DiagnosticProperties.Selector) is { } selector)
+                        Register(
+                            RetryConfigurationEditor.ReplaceSelector(
+                                node,
+                                selector,
+                                model,
+                                context.CancellationToken
+                            ),
+                            $"Use the selector '{selector}'"
+                        );
+                    break;
+                case DiagnosticIds.CappedRetryAttempts:
+                    if (Property(DiagnosticProperties.AllowedAttempts) is { } allowed)
+                        Register(
+                            RetryConfigurationEditor.SetAttempts(node, allowed),
+                            $"Set MaxAttempts to {allowed}"
+                        );
+                    if (Property(DiagnosticProperties.RequestedAttempts) is { } requested)
+                        Register(
+                            RetryConfigurationEditor.RaiseLimit(
+                                node,
+                                requested,
+                                model,
+                                context.CancellationToken
+                            ),
+                            $"Set MaxRetryAttempts to {requested}",
+                            DiagnosticIds.CappedRetryAttempts + ".Limit"
+                        );
+                    break;
+                default:
+                    RegisterCallChange(context, diagnostic, root, node, model);
+                    break;
             }
 
-            if (diagnostic.Id is DiagnosticIds.IncompleteRequestStream)
+            string? Property(string name) =>
+                diagnostic.Properties.TryGetValue(name, out var value) ? value : null;
+
+            void Register(
+                (SyntaxNode Original, SyntaxNode Replacement)? change,
+                string title,
+                string? equivalenceKey = null
+            )
             {
-                if (StreamDeclarationEditor.CompleteStream(root, node) is { } completed)
+                if (change is var (original, replacement))
                     RegisterChange(
                         context,
                         diagnostic,
-                        completed,
-                        "Complete the request stream before awaiting the response"
+                        root.ReplaceNode(original, replacement),
+                        title,
+                        equivalenceKey
                     );
-                continue;
             }
+        }
+    }
 
-            if (diagnostic.Id is DiagnosticIds.InvalidDeadlineKind)
-            {
-                var clock = FindLocalClock(model.GetOperation(node, context.CancellationToken));
-                if (clock is not null)
-                {
-                    var utcNow = clock.WithName(
-                        SyntaxFactory.IdentifierName("UtcNow").WithTriviaFrom(clock.Name)
-                    );
-                    RegisterReplacement(
-                        context,
-                        diagnostic,
-                        root,
-                        clock,
-                        utcNow,
-                        "Use DateTime.UtcNow"
-                    );
-                }
+    private static void RegisterCallChange(
+        CodeFixContext context,
+        Diagnostic diagnostic,
+        SyntaxNode root,
+        SyntaxNode node,
+        SemanticModel model
+    )
+    {
+        if (
+            node is not InvocationExpressionSyntax invocation
+            || model.GetOperation(invocation, context.CancellationToken)
+                is not IInvocationOperation call
+        )
+            return;
 
-                continue;
-            }
-
-            if (
-                node is not InvocationExpressionSyntax invocation
-                || model.GetOperation(invocation, context.CancellationToken)
-                    is not IInvocationOperation call
-            )
-                continue;
-
-            if (diagnostic.Id is DiagnosticIds.BlockingCall)
-            {
+        switch (diagnostic.Id)
+        {
+            case DiagnosticIds.BlockingCall:
                 RegisterAwait(context, diagnostic, root, invocation, model);
-                continue;
-            }
-
-            if (diagnostic.Id is DiagnosticIds.UnforwardedCancellation)
-            {
+                break;
+            case DiagnosticIds.UnforwardedCancellation:
                 RegisterToken(context, diagnostic, root, invocation, call, model);
-                continue;
-            }
-
-            RegisterArgument(context, diagnostic, root, invocation, call, model);
+                break;
+            default:
+                RegisterArgument(context, diagnostic, root, invocation, call, model);
+                break;
         }
     }
 
@@ -375,7 +446,7 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
     private static IdentifierNameSyntax? FindContextParameter(
         Diagnostic diagnostic,
         SyntaxNode root,
-        InvocationExpressionSyntax invocation,
+        SyntaxNode node,
         SemanticModel model,
         CancellationToken cancellationToken
     )
@@ -398,7 +469,7 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             return null;
 
         // A name may bind speculatively even when a static function cannot capture it.
-        foreach (var ancestor in invocation.Ancestors())
+        foreach (var ancestor in node.Ancestors())
         {
             if (ancestor is BaseMethodDeclarationSyntax)
                 break;
@@ -415,7 +486,7 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
         var name = SyntaxFactory.IdentifierName(parameter.Identifier.WithoutTrivia());
         var visible = model
             .GetSpeculativeSymbolInfo(
-                invocation.SpanStart,
+                node.SpanStart,
                 name,
                 SpeculativeBindingOption.BindAsExpression
             )
@@ -423,57 +494,6 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
         return symbol is not null && SymbolEqualityComparer.Default.Equals(symbol, visible)
             ? name
             : null;
-    }
-
-    private static MemberAccessExpressionSyntax? FindLocalClock(IOperation? operation)
-    {
-        var hasPositiveOffset = false;
-        while (operation is not null)
-        {
-            switch (operation)
-            {
-                case IPropertyReferenceOperation
-                {
-                    Property: { Name: "Now", IsStatic: true } property,
-                    Syntax: MemberAccessExpressionSyntax member
-                } when property.ContainingType.SpecialType is SpecialType.System_DateTime:
-                    return hasPositiveOffset ? member : null;
-                case IInvocationOperation
-                {
-                    Instance: { } receiver,
-                    TargetMethod: { } method,
-                    Arguments.Length: 1
-                } offset
-                    when method.ContainingType.SpecialType is SpecialType.System_DateTime
-                        && method.ReturnType.SpecialType is SpecialType.System_DateTime
-                        && method.Name
-                            is "AddTicks"
-                                or "AddMicroseconds"
-                                or "AddMilliseconds"
-                                or "AddSeconds"
-                                or "AddMinutes"
-                                or "AddHours":
-                    // A bare UtcNow or a non-positive offset is already expired.
-                    if (
-                        offset.Arguments[0].Value.ConstantValue
-                        is not { HasValue: true, Value: > 0d or > 0L or > 0 }
-                    )
-                        return null;
-                    hasPositiveOffset = true;
-                    operation = receiver;
-                    break;
-                case IConversionOperation { OperatorMethod: null } conversion:
-                    operation = conversion.Operand;
-                    break;
-                case IParenthesizedOperation parenthesized:
-                    operation = parenthesized.Operand;
-                    break;
-                default:
-                    return null;
-            }
-        }
-
-        return null;
     }
 
     private static void RegisterReplacement(
@@ -489,14 +509,15 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
         CodeFixContext context,
         Diagnostic diagnostic,
         SyntaxNode root,
-        string title
+        string title,
+        string? equivalenceKey = null
     )
     {
         context.RegisterCodeFix(
             CodeAction.Create(
                 title,
                 _ => Task.FromResult(context.Document.WithSyntaxRoot(root)),
-                diagnostic.Id
+                equivalenceKey ?? diagnostic.Id
             ),
             diagnostic
         );
