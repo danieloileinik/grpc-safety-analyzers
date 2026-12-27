@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
@@ -72,11 +73,17 @@ internal sealed class DeadlineResolver
             null => CheckClock(operation, cancellationToken),
             _ => null,
         };
+        ImmutableArray<SyntaxNode> runtimeOffsets = [];
         var clock =
-            problem is null && date is null ? _time.FindClock(operation, cancellationToken) : null;
+            problem is null && date is null
+                ? _time.FindClock(operation, cancellationToken, out runtimeOffsets)
+                : null;
         if (
             clock is not null
             && DeadlineReuseDetector.IsReused(call.Invocation.Syntax, clock.Syntax)
+            && runtimeOffsets.All(offset =>
+                DeadlineReuseDetector.IsReused(call.Invocation.Syntax, offset)
+            )
         )
             problem = DiagnosticDescriptors.ReusedDeadline;
 

@@ -19,11 +19,18 @@ internal static class DeadlineReuseDetector
             if (ancestor.Span.Contains(clock.Span) || IsFunction(ancestor))
                 return false;
             if (IsEndlessLoop(ancestor))
-                return true;
+                return !LimitsItsLifetime(FindMember(call) ?? call.SyntaxTree.GetRoot());
         }
 
         return false;
     }
+
+    // A token that expires together with the deadline stops the loop in time.
+    private static bool LimitsItsLifetime(SyntaxNode scope) =>
+        scope
+            .DescendantNodes()
+            .OfType<IdentifierNameSyntax>()
+            .Any(name => name.Identifier.ValueText is "CancelAfter" or "CancellationTokenSource");
 
     // Every top-level statement has its own wrapper, but all of them share one scope.
     private static MemberDeclarationSyntax? FindMember(SyntaxNode node) =>

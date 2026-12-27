@@ -47,6 +47,28 @@ public sealed class ReusedDeadlineTests
     }
 
     [Theory]
+    [InlineData("Start.Add(Elapsed())", false)]
+    [InlineData("Late", true)]
+    public async Task RuntimeOffsetCanRefreshAStaticClock(string deadline, bool reports)
+    {
+        // Arrange
+        var test = CreateTest(
+            $"{Call(reports ? $"{{|#0:{deadline}|}}" : deadline)};",
+            "static readonly DateTime Start = DateTime.UtcNow; static readonly DateTime Late = DateTime.UtcNow.Add(Elapsed());"
+        );
+        if (reports)
+            test.ExpectedDiagnostics.Add(
+                new DiagnosticResult(DiagnosticDescriptors.ReusedDeadline).WithLocation(0)
+            );
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Theory]
     [InlineData("static DateTime Limit => " + Relative + ";")]
     [InlineData("static readonly DateTime Limit = new(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc);")]
     [InlineData("readonly DateTime Limit = " + Relative + ";")]
@@ -109,12 +131,18 @@ public sealed class ReusedDeadlineTests
     [InlineData("while (true) { var next = DateTime.UtcNow.AddSeconds(5); NEXT; }")]
     [InlineData("while (true) { Action send = () => CALL; send(); }")]
     [InlineData("CALL; CALL;")]
+    [InlineData(
+        "using var source = new CancellationTokenSource(5000); while (!source.IsCancellationRequested) { CALL; }"
+    )]
+    [InlineData("var start = DateTime.UtcNow; while (true) { OFFSET; }")]
     public async Task FiniteOrRefreshedDeadlineIsNotReported(string body)
     {
         // Arrange
         var test = CreateTest(
             $"var limit = {Relative}; "
-                + body.Replace("CALL", Call("limit")).Replace("NEXT", Call("next"))
+                + body.Replace("CALL", Call("limit"))
+                    .Replace("NEXT", Call("next"))
+                    .Replace("OFFSET", Call("start.Add(Elapsed())"))
         );
 
         // Act
@@ -172,6 +200,8 @@ public sealed class ReusedDeadlineTests
                 public sealed class Worker
                 {
                     {{member}}
+
+                    private static TimeSpan Elapsed() => TimeSpan.Zero;
 
                     public async Task RunAsync(PeriodicTimer timer, CancellationToken token)
                     {

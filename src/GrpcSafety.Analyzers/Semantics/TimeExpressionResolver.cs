@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -55,13 +56,21 @@ internal sealed class TimeExpressionResolver(GrpcSymbols symbols)
     }
 
     // Finds the clock behind a relative time, for example UtcNow in UtcNow.AddSeconds(5).
-    public IOperation? FindClock(IOperation operation, CancellationToken cancellationToken)
+    // Offsets known only at runtime can compensate for an old clock value.
+    public IOperation? FindClock(
+        IOperation operation,
+        CancellationToken cancellationToken,
+        out ImmutableArray<SyntaxNode> runtimeOffsets
+    )
     {
+        runtimeOffsets = [];
         for (var depth = 0; depth <= 32; depth++)
         {
             operation = symbols.Locals.Resolve(operation, cancellationToken);
-            if (TryGetShift(operation, cancellationToken, out var origin, out _))
+            if (TryGetShift(operation, cancellationToken, out var origin, out var sign))
             {
+                if (sign is null)
+                    runtimeOffsets = runtimeOffsets.Add(operation.Syntax);
                 operation = origin;
                 continue;
             }
