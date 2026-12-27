@@ -182,6 +182,7 @@ public sealed class UndeclaredIdempotencyTests
         var test = CreateTest(
             RetryTestSource.Method("new RetryPolicy { " + attempts + other + " }")
         );
+        test.DisabledDiagnostics.Add(DiagnosticIds.InvalidRetryPolicy);
 
         // Act
         var verification = test.RunAsync();
@@ -201,6 +202,7 @@ public sealed class UndeclaredIdempotencyTests
     {
         // Arrange
         var test = CreateTest(RetryTestSource.Method(policy));
+        test.DisabledDiagnostics.Add(DiagnosticIds.InvalidRetryPolicy);
 
         // Act
         var verification = test.RunAsync();
@@ -249,6 +251,7 @@ public sealed class UndeclaredIdempotencyTests
     {
         // Arrange
         var test = CreateTest(RetryTestSource.Method() + ", " + RetryTestSource.Method());
+        test.DisabledDiagnostics.Add(DiagnosticIds.InvalidRetryPolicy);
 
         // Act
         var verification = test.RunAsync();

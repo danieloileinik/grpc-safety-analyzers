@@ -11,3 +11,5 @@ GRPC012 | GrpcSafety | Warning | gRPC deadline is computed once and reused
 GRPC013 | GrpcSafety | Warning | Blocking gRPC call in an async function
 GRPC014 | GrpcSafety | Info | Child gRPC deadline ignores the parent deadline
 GRPC015 | GrpcSafety | Info | gRPC client setup is not analyzed
+GRPC016 | GrpcSafety | Warning | gRPC rejects the retry configuration
+GRPC017 | GrpcSafety | Warning | gRPC method configuration has no names

@@ -299,6 +299,7 @@ public sealed class RetryWithoutDeadlineTests
         test.ExpectedDiagnostics.Add(
             new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
         );
+        test.DisabledDiagnostics.Add(DiagnosticIds.InvalidRetryPolicy);
 
         // Act
         var verification = test.RunAsync();

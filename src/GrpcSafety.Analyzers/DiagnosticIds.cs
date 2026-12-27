@@ -17,4 +17,6 @@ internal static class DiagnosticIds
     public const string BlockingCall = "GRPC013";
     public const string UnboundedChildDeadline = "GRPC014";
     public const string UnresolvedClientSetup = "GRPC015";
+    public const string InvalidRetryPolicy = "GRPC016";
+    public const string NamelessMethodConfig = "GRPC017";
 }

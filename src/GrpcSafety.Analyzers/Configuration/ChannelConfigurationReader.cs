@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -15,12 +16,22 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
     private readonly TransportHandlerRecognizer _transports = new(symbols);
     private int? _maxRetryAttempts = 5;
     private bool _usesDefaultLimit = true;
+    private bool _hasObstacle;
     private ImmutableArray<MethodRetryConfiguration> _methods = [];
+    private readonly ImmutableArray<(
+        DiagnosticDescriptor Rule,
+        Location Location,
+        string Reason
+    )>.Builder _problems = ImmutableArray.CreateBuilder<(DiagnosticDescriptor, Location, string)>();
 
     public ChannelConfiguration Configuration =>
         new(_methods, _maxRetryAttempts, _usesDefaultLimit);
 
-    // Explains the last failed read.
+    // Mistakes that are certain even when other options cannot be read.
+    public ImmutableArray<(DiagnosticDescriptor Rule, Location Location, string Reason)> Problems =>
+        _problems.ToImmutable();
+
+    // Explains the first failed read.
     public string Obstacle { get; private set; } = "the channel options are not a literal";
 
     public bool ReadOptions(IOperation operation, CancellationToken cancellationToken)
@@ -32,11 +43,13 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
             "Grpc.Net.Client.GrpcChannelOptions",
             cancellationToken
         );
-        return options is not null
-            && options.Collections.IsEmpty
-            && options.Properties.All(property =>
-                Apply(property.Key, property.Value, cancellationToken)
-            );
+        if (options is null || !options.Collections.IsEmpty)
+            return false;
+
+        foreach (var property in options.Properties)
+            Apply(property.Key, property.Value, cancellationToken);
+
+        return !_hasObstacle;
     }
 
     public bool ReadCallback(IInvocationOperation invocation, CancellationToken cancellationToken)
@@ -70,21 +83,22 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
                         parameter.Parameter,
                         SymbolEqualityComparer.Default
                     )
-                    || !Apply(property.Property.Name, assignment.Value, cancellationToken)
                 )
                     return false;
+                else
+                    Apply(property.Property.Name, assignment.Value, cancellationToken);
         }
 
-        return true;
+        return !_hasObstacle;
     }
 
-    private bool Apply(string property, IOperation value, CancellationToken cancellationToken)
+    private void Apply(string property, IOperation value, CancellationToken cancellationToken)
     {
-        if (TryApply(property, value, cancellationToken))
-            return true;
+        if (TryApply(property, value, cancellationToken) || _hasObstacle)
+            return;
 
+        _hasObstacle = true;
         Obstacle = $"the channel option '{property}' may limit calls or has a runtime value";
-        return false;
     }
 
     private bool TryApply(string property, IOperation value, CancellationToken cancellationToken)
@@ -161,6 +175,7 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
             return null;
         var methods = ImmutableArray.CreateBuilder<MethodRetryConfiguration>();
         var selectors = new HashSet<(string?, string?)>();
+        var hasDuplicates = false;
         foreach (
             var method in Collection(service, "MethodConfigs")
                 .Select(item =>
@@ -184,18 +199,37 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
                     .Select(name => ReadName(name, cancellationToken))
             )
             {
-                if (
-                    pattern is null
-                    || !selectors.Add((pattern.Value.Service, pattern.Value.Method))
-                )
+                if (pattern is not { } name)
                     return null;
-                names.Add(pattern.Value);
+                if (!selectors.Add((name.Service, name.Method)))
+                {
+                    hasDuplicates = true;
+                    Report(name.Location, $"the selector '{name}' is repeated");
+                }
+
+                names.Add(name);
             }
 
             var retry = Property(method, "RetryPolicy");
             var hedging = Property(method, "HedgingPolicy");
             var hasRetry = retry is not null && !IsNull(retry);
             var hasHedging = hedging is not null && !IsNull(hedging);
+            if (names.Count == 0 && (hasRetry || hasHedging))
+                _problems.Add(
+                    (
+                        DiagnosticDescriptors.NamelessMethodConfig,
+                        method.Creation.Syntax.GetLocation(),
+                        string.Empty
+                    )
+                );
+            else if (hasRetry && hasHedging)
+                Report(
+                    method.Creation.Syntax.GetLocation(),
+                    "it combines a retry policy with a hedging policy"
+                );
+            else if (hasRetry || hasHedging)
+                ValidatePolicy((retry ?? hedging)!, hasHedging, cancellationToken);
+
             var attempts =
                 hasRetry && hasHedging ? null
                 : hasRetry ? ReadAttempts(retry!, false, cancellationToken)
@@ -211,8 +245,80 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
             );
         }
 
-        return methods.ToImmutable();
+        return hasDuplicates ? null : methods.ToImmutable();
     }
+
+    private void Report(Location location, string reason) =>
+        _problems.Add((DiagnosticDescriptors.InvalidRetryPolicy, location, reason));
+
+    // Mirrors the checks that gRPC runs before the first matching call.
+    private void ValidatePolicy(
+        IOperation operation,
+        bool hedging,
+        CancellationToken cancellationToken
+    )
+    {
+        var policy = ReadPolicy(operation, hedging, cancellationToken);
+        if (policy is null)
+            return;
+
+        var problem = FindInvalid(
+            "MaxAttempts",
+            value => Constant(value) is int and < 2,
+            "greater than 1"
+        );
+        if (hedging)
+        {
+            if (
+                problem is null
+                && Property(policy, "HedgingDelay") is { } delay
+                && _time.DurationTicks(delay, cancellationToken) < 0
+            )
+                problem = (delay, "'HedgingDelay' must not be negative");
+        }
+        else
+        {
+            problem ??=
+                FindInvalid("InitialBackoff", IsNotPositiveDuration, "greater than zero")
+                ?? FindInvalid("MaxBackoff", IsNotPositiveDuration, "greater than zero")
+                ?? FindInvalid(
+                    "BackoffMultiplier",
+                    value => _time.Number(value, cancellationToken) <= 0,
+                    "greater than zero"
+                );
+            if (problem is null && Collection(policy, "RetryableStatusCodes").IsEmpty)
+                problem = (policy.Creation, "'RetryableStatusCodes' must not be empty");
+        }
+
+        if (problem is { } found)
+            Report(found.Source.Syntax.GetLocation(), found.Reason);
+
+        bool IsNotPositiveDuration(IOperation value) =>
+            _time.DurationTicks(value, cancellationToken) <= 0;
+
+        (IOperation Source, string Reason)? FindInvalid(
+            string property,
+            Func<IOperation, bool> isInvalid,
+            string requirement
+        )
+        {
+            var value = Property(policy, property);
+            return value is null || IsNull(value) || isInvalid(value)
+                ? (value ?? policy.Creation, $"'{property}' must be {requirement}")
+                : null;
+        }
+    }
+
+    private LiteralConfiguration? ReadPolicy(
+        IOperation operation,
+        bool hedging,
+        CancellationToken cancellationToken
+    ) =>
+        _literals.Read(
+            operation,
+            "Grpc.Net.Client.Configuration." + (hedging ? "HedgingPolicy" : "RetryPolicy"),
+            cancellationToken
+        );
 
     private MethodNamePattern? ReadName(IOperation operation, CancellationToken cancellationToken)
     {
@@ -255,11 +361,7 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
         CancellationToken cancellationToken
     )
     {
-        var policy = _literals.Read(
-            operation,
-            "Grpc.Net.Client.Configuration." + (hedging ? "HedgingPolicy" : "RetryPolicy"),
-            cancellationToken
-        );
+        var policy = ReadPolicy(operation, hedging, cancellationToken);
         if (
             policy is null
             || Property(policy, "MaxAttempts") is not { } limit

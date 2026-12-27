@@ -89,6 +89,7 @@ public sealed class RetryConfigurationTests
         var test = CreateTest(RetryTestSource.Wrap(valid ? "{|#0:" + method + "|}" : method));
         if (valid)
             test.ExpectedDiagnostics.Add(RetryTestSource.Warning().WithLocation(0));
+        test.DisabledDiagnostics.Add(DiagnosticIds.InvalidRetryPolicy);
 
         // Act
         var verification = test.RunAsync();
@@ -211,6 +212,7 @@ public sealed class RetryConfigurationTests
                 "HedgingPolicy = " + RetryTestSource.Hedging + ", RetryPolicy ="
             );
         var test = CreateTest(RetryTestSource.Wrap(method));
+        test.DisabledDiagnostics.Add(DiagnosticIds.InvalidRetryPolicy);
 
         // Act
         var verification = test.RunAsync();

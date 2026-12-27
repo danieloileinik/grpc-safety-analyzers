@@ -131,6 +131,7 @@ public sealed class RetryMethodSelectionTests
                 + RetryTestSource.Method("new RetryPolicy { MaxAttempts = 3 }")
         );
         AddExpectedCall(test, false);
+        test.DisabledDiagnostics.Add(DiagnosticIds.InvalidRetryPolicy);
 
         // Act
         var verification = test.RunAsync();
@@ -166,6 +167,7 @@ public sealed class RetryMethodSelectionTests
         // Arrange
         var method = RetryTestSource.Method();
         var test = CreateTest(method + ", " + method);
+        test.DisabledDiagnostics.Add(DiagnosticIds.InvalidRetryPolicy);
 
         // Act
         var verification = test.RunAsync();

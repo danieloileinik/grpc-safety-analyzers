@@ -48,6 +48,10 @@ internal sealed class ClientRegistrationReader(GrpcSymbols symbols)
                 && GrpcSymbols.Is(method.ContainingType, _codeFirstExtensions)
         );
 
+    public bool IsChannelCallback(IMethodSymbol method) =>
+        method.Name is "ConfigureChannel"
+        && GrpcSymbols.Is(method.ContainingType, _channelExtensions);
+
     // An unnamed client is registered under its short type name.
     public string? ReadName(
         IInvocationOperation registration,
@@ -228,9 +232,7 @@ internal sealed class ClientRegistrationReader(GrpcSymbols symbols)
         }
 
         // All callbacks contribute to the final channel configuration in registration order.
-        return
-            method.Name is "ConfigureChannel"
-            && GrpcSymbols.Is(method.ContainingType, _channelExtensions)
+        return IsChannelCallback(method)
             ? setup.Channel.ReadCallback(call, cancellationToken)
             : IsNeutral(call, cancellationToken);
     }

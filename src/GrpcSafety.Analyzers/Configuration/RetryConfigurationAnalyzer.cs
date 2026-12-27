@@ -36,6 +36,13 @@ internal sealed class RetryConfigurationAnalyzer(
             var reader = new ChannelConfigurationReader(symbols);
             if (reader.ReadOptions(options.Value, context.CancellationToken))
                 configuration = reader.Configuration;
+            ReportProblems(reader, context);
+        }
+        else if (registrations.IsChannelCallback(invocation.TargetMethod))
+        {
+            var reader = new ChannelConfigurationReader(symbols);
+            reader.ReadCallback(invocation, context.CancellationToken);
+            ReportProblems(reader, context);
         }
         else if (
             registrations.IsRegistration(invocation.TargetMethod)
@@ -90,6 +97,13 @@ internal sealed class RetryConfigurationAnalyzer(
         }
     }
 
+    private void ReportProblems(ChannelConfigurationReader reader, OperationAnalysisContext context)
+    {
+        foreach (var (rule, location, reason) in reader.Problems)
+            if (_reported.TryAdd(location, 0))
+                context.ReportDiagnostic(Diagnostic.Create(rule, location, reason));
+    }
+
     private void ReportUnmatchedSelectors(
         MethodRetryConfiguration policy,
         OperationAnalysisContext context
@@ -110,7 +124,7 @@ internal sealed class RetryConfigurationAnalyzer(
                     Diagnostic.Create(
                         DiagnosticDescriptors.UnmatchedRetrySelector,
                         name.Location,
-                        name.Method is null ? service : $"{service}/{name.Method}",
+                        name.ToString(),
                         suggestion is null ? string.Empty : $"; use '{suggestion}'"
                     )
                 );

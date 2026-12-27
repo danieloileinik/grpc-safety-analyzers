@@ -29,6 +29,8 @@ internal sealed class ClientRegistrationIndex
 
     public bool IsRegistration(IMethodSymbol method) => _reader.IsRegistration(method);
 
+    public bool IsChannelCallback(IMethodSymbol method) => _reader.IsChannelCallback(method);
+
     public ClientConfiguration Resolve(
         INamedTypeSymbol client,
         CancellationToken cancellationToken

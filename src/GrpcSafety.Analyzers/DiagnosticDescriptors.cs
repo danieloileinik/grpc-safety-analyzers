@@ -115,6 +115,20 @@ internal static class DiagnosticDescriptors
         DiagnosticSeverity.Info
     );
 
+    public static readonly DiagnosticDescriptor InvalidRetryPolicy = Create(
+        DiagnosticIds.InvalidRetryPolicy,
+        "gRPC rejects the retry configuration",
+        "gRPC rejects this configuration because {0}",
+        "An invalid policy throws InvalidOperationException at the first matching call. A repeated selector throws when the channel is created."
+    );
+
+    public static readonly DiagnosticDescriptor NamelessMethodConfig = Create(
+        DiagnosticIds.NamelessMethodConfig,
+        "gRPC method configuration has no names",
+        "Add a MethodName, because a policy without names never applies",
+        "A MethodConfig applies only to the RPCs in its Names collection. Use MethodName.Default to cover every RPC."
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
@@ -132,6 +146,8 @@ internal static class DiagnosticDescriptors
         BlockingCall,
         UnboundedChildDeadline,
         UnresolvedClientSetup,
+        InvalidRetryPolicy,
+        NamelessMethodConfig,
     ];
 
     private static DiagnosticDescriptor Create(
