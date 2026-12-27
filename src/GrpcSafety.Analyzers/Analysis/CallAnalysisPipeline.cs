@@ -43,7 +43,7 @@ internal sealed class CallAnalysisPipeline
         CancellationToken cancellationToken
     )
     {
-        var configuration = _clientConfigurations.Resolve(call, cancellationToken);
+        var configuration = _clientConfigurations.Resolve(call, cancellationToken).Apply(options);
         if (call.IsCodeFirst && !configuration.IsRegistrationResolved)
             return default; // The interface may belong to a service in the same process.
 
@@ -94,6 +94,8 @@ internal sealed class CallAnalysisPipeline
         GrpcSafetyOptions options
     )
     {
+        if (configuration.AddsDeadline)
+            return ProtectionState.Protected;
         if (!configuration.IsRegistrationResolved && options.Strict)
             return ProtectionState.Unprotected;
         if (configuration.ContextPropagation is not ProtectionState.Protected || parent is not null)

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
@@ -34,6 +35,7 @@ internal sealed class ClientRegistrationReader(GrpcSymbols symbols)
     private readonly INamedTypeSymbol? _httpExtensions = symbols.Compilation.GetTypeByMetadataName(
         "Microsoft.Extensions.DependencyInjection.HttpClientBuilderExtensions"
     );
+    private readonly InterceptorReader _interceptors = new(symbols);
     private readonly LocalValueResolver _locals = symbols.Locals;
     private readonly TransportHandlerRecognizer _transports = new(symbols);
 
@@ -99,7 +101,8 @@ internal sealed class ClientRegistrationReader(GrpcSymbols symbols)
                 ? ProtectionState.Protected
                 : ProtectionState.Unprotected,
             setup.Channel.Configuration,
-            setup.SuppressContextNotFoundErrors is true
+            setup.SuppressContextNotFoundErrors is true,
+            interceptors: setup.Interceptors.ToImmutable()
         );
     }
 
@@ -228,6 +231,12 @@ internal sealed class ClientRegistrationReader(GrpcSymbols symbols)
             // Each registration adds an interceptor. All must allow a missing context.
             setup.SuppressContextNotFoundErrors =
                 setup.SuppressContextNotFoundErrors is not false && suppress;
+            return true;
+        }
+
+        if (_interceptors.ReadRegistration(call, cancellationToken) is { } interceptors)
+        {
+            setup.Interceptors.AddRange(interceptors);
             return true;
         }
 
@@ -383,6 +392,8 @@ internal sealed class ClientRegistrationReader(GrpcSymbols symbols)
     private sealed class ClientSetup(GrpcSymbols symbols)
     {
         public ChannelConfigurationReader Channel { get; } = new(symbols);
+        public ImmutableArray<ITypeSymbol>.Builder Interceptors { get; } =
+            ImmutableArray.CreateBuilder<ITypeSymbol>();
         public bool? SuppressContextNotFoundErrors { get; set; }
         public string Obstacle { get; set; } = "the client builder is used in an unsupported way";
     }

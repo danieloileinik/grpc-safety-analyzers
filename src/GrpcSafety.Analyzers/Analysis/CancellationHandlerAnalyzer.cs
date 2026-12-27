@@ -130,9 +130,10 @@ internal sealed class CancellationHandlerAnalyzer(
         && calls.TryRecognize(invocation, out var call)
         && ThrowsRpcException(call, cancellationToken);
 
+    // An interceptor can replace the exception.
     private bool ThrowsRpcException(GrpcCall call, CancellationToken cancellationToken) =>
-        configurations.Resolve(call, cancellationToken).Channel
-            is { MayThrowOperationCanceled: false };
+        configurations.Resolve(call, cancellationToken)
+            is { Interceptors.IsEmpty: true, Channel.MayThrowOperationCanceled: false };
 
     private bool IsCancellation(ITypeSymbol? type) =>
         GrpcSymbols.DerivesFrom(type as INamedTypeSymbol, _operationCanceled);

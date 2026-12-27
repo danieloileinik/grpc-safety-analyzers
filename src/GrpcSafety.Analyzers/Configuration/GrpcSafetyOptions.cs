@@ -12,12 +12,14 @@ internal readonly struct GrpcSafetyOptions(
     bool requireExplicitIdempotency = false,
     bool requireStreamingDeadline = true,
     ImmutableArray<string> safeMethodPrefixes = default,
-    int deadlineSeconds = GrpcSafetyOptions.DefaultDeadlineSeconds
+    int deadlineSeconds = GrpcSafetyOptions.DefaultDeadlineSeconds,
+    ImmutableArray<string> deadlineInterceptors = default
 )
 {
     private const int DefaultDeadlineSeconds = 30;
 
     private readonly ImmutableArray<string> _safeMethodPrefixes = safeMethodPrefixes;
+    private readonly ImmutableArray<string> _deadlineInterceptors = deadlineInterceptors;
 
     public bool Strict { get; } = strict;
     public bool RequireExplicitIdempotency { get; } = requireExplicitIdempotency;
@@ -30,6 +32,26 @@ internal readonly struct GrpcSafetyOptions(
     public ImmutableArray<string> SafeMethodPrefixes =>
         _safeMethodPrefixes.IsDefault ? [] : _safeMethodPrefixes;
 
+    // An interceptor that derives from a listed one adds the same deadline.
+    public bool IsDeadlineInterceptor(ITypeSymbol interceptor)
+    {
+        for (var type = interceptor; type is not null; type = type.BaseType)
+            if (IsListed(type, _deadlineInterceptors))
+                return true;
+
+        return false;
+    }
+
+    // A name can be short, such as Greeter.GreeterClient, or include the namespace.
+    private static bool IsListed(ITypeSymbol type, ImmutableArray<string> names)
+    {
+        if (names.IsDefaultOrEmpty)
+            return false;
+
+        var fullName = "." + type.ToDisplayString();
+        return names.Any(name => fullName.EndsWith("." + name, StringComparison.Ordinal));
+    }
+
     public static GrpcSafetyOptions Read(AnalyzerConfigOptionsProvider provider, SyntaxTree tree)
     {
         var options = provider.GetOptions(tree);
@@ -38,15 +60,7 @@ internal readonly struct GrpcSafetyOptions(
             Enabled("grpc_safety.strict", false),
             Enabled("grpc_safety.require_explicit_idempotency", false),
             Enabled("grpc_safety.require_streaming_deadline", true),
-            Value("grpc_safety.safe_method_prefixes") is { } prefixes
-                ?
-                [
-                    .. prefixes
-                        .Split(',')
-                        .Select(prefix => prefix.Trim())
-                        .Where(prefix => prefix.Length > 0),
-                ]
-                : [],
+            List("grpc_safety.safe_method_prefixes"),
             int.TryParse(
                 Value("grpc_safety.deadline_seconds"),
                 NumberStyles.None,
@@ -55,7 +69,8 @@ internal readonly struct GrpcSafetyOptions(
             )
             && seconds > 0
                 ? seconds
-                : DefaultDeadlineSeconds
+                : DefaultDeadlineSeconds,
+            List("grpc_safety.deadline_interceptors")
         );
 
         string? Value(string key) =>
@@ -63,6 +78,11 @@ internal readonly struct GrpcSafetyOptions(
             || provider.GlobalOptions.TryGetValue(key, out value)
                 ? value
                 : null;
+
+        ImmutableArray<string> List(string key) =>
+            Value(key) is { } value
+                ? [.. value.Split(',').Select(item => item.Trim()).Where(item => item.Length > 0)]
+                : [];
 
         bool Enabled(string key, bool fallback) =>
             bool.TryParse(Value(key), out var enabled) ? enabled : fallback;

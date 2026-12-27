@@ -53,6 +53,12 @@ internal sealed class RetryConfigurationAnalyzer(
         {
             configuration = registrations
                 .ResolveRegistration(invocation, client, context.CancellationToken)
+                .Apply(
+                    GrpcSafetyOptions.Read(
+                        context.Options.AnalyzerConfigOptionsProvider,
+                        invocation.Syntax.SyntaxTree
+                    )
+                )
                 .Channel;
         }
 

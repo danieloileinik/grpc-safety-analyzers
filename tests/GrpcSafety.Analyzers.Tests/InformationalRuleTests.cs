@@ -100,7 +100,7 @@ public sealed class InformationalRuleTests
     [Theory]
     [InlineData(
         "services.AddGrpcClient<Greeter.GreeterClient>().AddInterceptor<Audit>();",
-        "'AddInterceptor' may limit or change calls"
+        "the interceptor 'Audit' may limit or change calls"
     )]
     [InlineData(
         "if (services.Count > 0) services.AddGrpcClient<Greeter.GreeterClient>();",

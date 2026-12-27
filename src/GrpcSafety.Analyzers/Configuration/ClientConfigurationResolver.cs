@@ -22,6 +22,7 @@ internal sealed class ClientConfigurationResolver(
             "Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions"
         );
     private readonly InjectedClientResolver _injectedClients = new(symbols);
+    private readonly InterceptorReader _interceptors = new(symbols);
     private readonly ReadOnlyMemberResolver _members = new(symbols);
 
     public ClientConfiguration Resolve(GrpcCall call, CancellationToken cancellationToken)
@@ -144,6 +145,19 @@ internal sealed class ClientConfigurationResolver(
         CancellationToken cancellationToken
     )
     {
+        if (
+            operation is IInvocationOperation interception
+            && _interceptors.ReadInterception(interception, cancellationToken)
+                is var (source, interceptors)
+        )
+        {
+            var target = ResolveReceiver(source.Value, cancellationToken);
+            var configuration = GrpcSymbols.Is(source.Parameter?.Type, symbols.CallInvoker)
+                ? ResolveInvoker(target, cancellationToken)
+                : ResolveChannel(target, cancellationToken);
+            return configuration.Intercept(interceptors);
+        }
+
         return
             operation is IInvocationOperation { TargetMethod.Name: "CreateCallInvoker" } invocation
             && GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.Channel)
