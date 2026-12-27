@@ -57,6 +57,12 @@ public sealed class ForwardingService : Orders.OrdersBase
         var client = new Orders.OrdersClient(channel);
         var timeout = DateTime.UtcNow.AddSeconds(5);
 
+#if FIXED_EXAMPLES
+        await Task.Delay(100, context.CancellationToken);
+#else
+        await Task.Delay(100); // GRPC019
+#endif
+
         return await client.GetInvoiceAsync(
             request,
 #if FIXED_EXAMPLES

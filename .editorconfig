@@ -41,3 +41,4 @@ grpc_safety.require_explicit_idempotency = false
 [examples/**.cs]
 dotnet_diagnostic.GRPC014.severity = warning
 dotnet_diagnostic.GRPC015.severity = warning
+dotnet_diagnostic.GRPC019.severity = warning

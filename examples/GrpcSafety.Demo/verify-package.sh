@@ -28,7 +28,7 @@ build_demo() {
 }
 
 build_demo | tee "$scratch/warnings.log"
-for rule in GRPC{001..015}; do
+for rule in GRPC{001..021}; do
   if ! awk -v rule="$rule" 'index($0, "warning " rule ":") { found = 1 } END { exit !found }' "$scratch/warnings.log"; then
     printf 'Missing expected diagnostic %s\n' "$rule" >&2
     exit 1

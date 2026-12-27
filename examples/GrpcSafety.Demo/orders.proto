@@ -9,6 +9,8 @@ service Orders {
   }
   rpc ChargeCard(OrderRequest) returns (OrderReply);
   rpc ForwardOrder(OrderRequest) returns (OrderReply);
+  rpc WatchOrders(OrderRequest) returns (stream OrderReply);
+  rpc ImportOrders(stream OrderRequest) returns (OrderReply);
 }
 
 message OrderRequest {

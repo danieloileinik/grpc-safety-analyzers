@@ -88,6 +88,29 @@ public static class ClientCalls
 #endif
     }
 
+    public static async Task CallUntilCancelled(OrderRequest request, CancellationToken token)
+    {
+        using var channel = GrpcChannel.ForAddress("https://localhost:5001");
+        var client = new Orders.OrdersClient(channel);
+
+        try
+        {
+            await client.GetInvoiceAsync(
+                request,
+                deadline: DateTime.UtcNow.AddSeconds(5),
+                cancellationToken: token
+            );
+        }
+#if FIXED_EXAMPLES
+        catch (RpcException exception) when (exception.StatusCode == StatusCode.Cancelled)
+#else
+        catch (OperationCanceledException) // GRPC018
+#endif
+        {
+            Console.WriteLine("The caller cancelled the request.");
+        }
+    }
+
     public static void CallWithUnknownClient(Orders.OrdersClient client, OrderRequest request)
     {
 #if FIXED_EXAMPLES
