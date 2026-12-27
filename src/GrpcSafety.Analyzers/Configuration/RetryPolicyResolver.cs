@@ -14,7 +14,7 @@ internal sealed class RetryPolicyResolver(GrpcSymbols symbols, IProtoContractRes
     public RetrySafety Resolve(
         GrpcCall call,
         ClientConfiguration configuration,
-        bool requireExplicit,
+        GrpcSafetyOptions options,
         CancellationToken cancellationToken
     )
     {
@@ -56,11 +56,7 @@ internal sealed class RetryPolicyResolver(GrpcSymbols symbols, IProtoContractRes
         if (identity is not { } resolved)
             return new RetrySafety(ProtectionState.Unknown, true);
 
-        var (state, reason) = contracts.ResolveIdempotency(
-            resolved,
-            requireExplicit,
-            cancellationToken
-        );
+        var (state, reason) = contracts.ResolveIdempotency(resolved, options, cancellationToken);
         // Explicit selectors are diagnosed once at their MethodConfig.
         RetryIssue? issue =
             specificity == 0 && reason is not null

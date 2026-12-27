@@ -72,7 +72,7 @@ internal sealed class RetryConfigurationAnalyzer(
                 method,
                 configuration,
                 attempts,
-                options.RequireExplicitIdempotency,
+                options,
                 context.CancellationToken
             );
             if (issue is { } warning && _reported.TryAdd(method.Location, 0))
@@ -84,7 +84,7 @@ internal sealed class RetryConfigurationAnalyzer(
         MethodRetryConfiguration policy,
         ChannelRetryConfiguration channel,
         int attempts,
-        bool requireExplicit,
+        GrpcSafetyOptions options,
         CancellationToken cancellationToken
     )
     {
@@ -98,7 +98,7 @@ internal sealed class RetryConfigurationAnalyzer(
                 var identity = new ProtoMethodIdentity(name.Service, rpc);
                 var (_, reason) = contracts.ResolveIdempotency(
                     identity,
-                    requireExplicit,
+                    options,
                     cancellationToken
                 );
                 if (reason is not null)
@@ -124,7 +124,7 @@ internal sealed class RetryConfigurationAnalyzer(
                 var (_, reason) = RpcIdempotencyClassifier.Classify(
                     candidate.Key,
                     candidate.Value.Idempotency,
-                    requireExplicit
+                    options
                 );
                 if (reason is null)
                     continue;

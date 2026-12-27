@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using GrpcSafety.Analyzers.Configuration;
 
 namespace GrpcSafety.Analyzers.Analysis;
 
@@ -7,7 +9,7 @@ internal static class RpcIdempotencyClassifier
     public static (ProtectionState State, string? Reason) Classify(
         string method,
         ProtectionState? declaration,
-        bool requireExplicit
+        GrpcSafetyOptions options
     )
     {
         return declaration switch
@@ -21,11 +23,14 @@ internal static class RpcIdempotencyClassifier
                 ProtectionState.Unknown,
                 "the idempotency declaration is ambiguous or unsupported"
             ),
-            _ when requireExplicit => (
+            _ when options.RequireExplicitIdempotency => (
                 ProtectionState.Unknown,
                 "an explicit idempotency declaration is required"
             ),
-            _ when StartsWith("Get") || StartsWith("List") || StartsWith("Find") => (
+            _ when StartsWith("Get")
+                    || StartsWith("List")
+                    || StartsWith("Find")
+                    || options.SafeMethodPrefixes.Any(StartsWith) => (
                 ProtectionState.Protected,
                 null
             ),

@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Threading;
 using System.Threading.Tasks;
 using GrpcSafety.Analyzers.Analysis;
+using GrpcSafety.Analyzers.Configuration;
 using GrpcSafety.Analyzers.Protobuf;
 using GrpcSafety.Analyzers.Tests.TestSupport;
 using Microsoft.CodeAnalysis;
@@ -108,7 +109,11 @@ public sealed class ProtoContractResolverTests
 
         // Act
         var state = resolver
-            .ResolveIdempotency(new ProtoMethodIdentity(service, method), false, default)
+            .ResolveIdempotency(
+                new ProtoMethodIdentity(service, method),
+                default(GrpcSafetyOptions),
+                default
+            )
             .State;
 
         // Assert
@@ -138,7 +143,11 @@ public sealed class ProtoContractResolverTests
 
         // Act
         var state = resolver
-            .ResolveIdempotency(new ProtoMethodIdentity("p.S", "M"), false, default)
+            .ResolveIdempotency(
+                new ProtoMethodIdentity("p.S", "M"),
+                default(GrpcSafetyOptions),
+                default
+            )
             .State;
 
         // Assert
@@ -174,7 +183,7 @@ public sealed class ProtoContractResolverTests
         var state = resolver
             .ResolveIdempotency(
                 new ProtoMethodIdentity("billing.Billing", "GetInvoice"),
-                false,
+                default(GrpcSafetyOptions),
                 default
             )
             .State;
@@ -210,7 +219,7 @@ public sealed class ProtoContractResolverTests
         var state = resolver
             .ResolveIdempotency(
                 new ProtoMethodIdentity("billing.Billing", "GetInvoice"),
-                false,
+                default(GrpcSafetyOptions),
                 default
             )
             .State;
@@ -240,7 +249,11 @@ public sealed class ProtoContractResolverTests
 
         // Act
         var state = resolver
-            .ResolveIdempotency(new ProtoMethodIdentity(service, "GetItem"), false, default)
+            .ResolveIdempotency(
+                new ProtoMethodIdentity(service, "GetItem"),
+                default(GrpcSafetyOptions),
+                default
+            )
             .State;
 
         // Assert
@@ -260,7 +273,11 @@ public sealed class ProtoContractResolverTests
 
         // Act
         var state = resolver
-            .ResolveIdempotency(new ProtoMethodIdentity("S", "M"), false, default)
+            .ResolveIdempotency(
+                new ProtoMethodIdentity("S", "M"),
+                default(GrpcSafetyOptions),
+                default
+            )
             .State;
 
         // Assert

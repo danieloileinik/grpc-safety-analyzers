@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
+using GrpcSafety.Analyzers.Configuration;
 using Microsoft.CodeAnalysis;
 
 namespace GrpcSafety.Analyzers.Protobuf;
@@ -17,7 +18,7 @@ internal sealed class ProtoContractResolver(ImmutableArray<AdditionalText> addit
 
     public (ProtectionState State, string? Reason) ResolveIdempotency(
         ProtoMethodIdentity method,
-        bool requireExplicit,
+        GrpcSafetyOptions options,
         CancellationToken cancellationToken
     )
     {
@@ -29,7 +30,7 @@ internal sealed class ProtoContractResolver(ImmutableArray<AdditionalText> addit
             service is not null && service.Methods.TryGetValue(method.Method, out var rpc)
                 ? rpc.Idempotency
                 : null;
-        return RpcIdempotencyClassifier.Classify(method.Method, declaration, requireExplicit);
+        return RpcIdempotencyClassifier.Classify(method.Method, declaration, options);
     }
 
     public ProtoService? FindService(string fullName, CancellationToken cancellationToken) =>

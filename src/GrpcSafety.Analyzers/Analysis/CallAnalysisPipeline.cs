@@ -9,6 +9,7 @@ namespace GrpcSafety.Analyzers.Analysis;
 
 internal sealed class CallAnalysisPipeline
 {
+    private readonly GrpcSymbols _symbols;
     private readonly IClientConfigurationResolver _clientConfigurations;
     private readonly IRetryPolicyResolver _retryPolicies;
     private readonly RpcHandlerRecognizer _handlers;
@@ -23,6 +24,7 @@ internal sealed class CallAnalysisPipeline
         ClientRegistrationIndex? registrations = null
     )
     {
+        _symbols = symbols;
         _clientConfigurations = new ClientConfigurationResolver(
             symbols,
             registrations ?? new ClientRegistrationIndex(symbols)
@@ -48,16 +50,17 @@ internal sealed class CallAnalysisPipeline
 
         var arguments = _arguments.Resolve(call, cancellationToken);
         var deadline = _deadlines.Resolve(call, arguments, parent, cancellationToken);
+        var protection =
+            deadline.Protection is ProtectionState.Unprotected
+            && !options.RequireStreamingDeadline
+            && _symbols.IsStreaming(call.Invocation.TargetMethod.ReturnType)
+                ? ProtectionState.Unknown
+                : deadline.Protection;
         var missingCancellation =
             parent is not null
             && configuration.ContextPropagation is ProtectionState.Unprotected
             && _cancellation.IsDefinitelyMissing(arguments, cancellationToken);
-        var retry = _retryPolicies.Resolve(
-            call,
-            configuration,
-            options.RequireExplicitIdempotency,
-            cancellationToken
-        );
+        var retry = _retryPolicies.Resolve(call, configuration, options, cancellationToken);
         int? parentContextPosition =
             parent is not null && _locals.IsStable(parent, cancellationToken)
                 ? parent
@@ -68,7 +71,7 @@ internal sealed class CallAnalysisPipeline
                 : null;
 
         return CallSafetyClassifier.Classify(
-            deadline.Protection,
+            protection,
             inheritedDeadline,
             parent is not null,
             retry,

@@ -10,7 +10,7 @@ internal interface IRetryPolicyResolver
     RetrySafety Resolve(
         GrpcCall call,
         ClientConfiguration configuration,
-        bool requireExplicit,
+        GrpcSafetyOptions options,
         CancellationToken cancellationToken
     );
 }

@@ -54,6 +54,11 @@ internal sealed class GrpcSymbols(Compilation compilation)
             && SymbolEqualityComparer.Default.Equals(type?.OriginalDefinition, expected);
     }
 
+    public bool IsStreaming(ITypeSymbol call) =>
+        Is(call, AsyncServerStreamingCall)
+        || Is(call, AsyncClientStreamingCall)
+        || Is(call, AsyncDuplexStreamingCall);
+
     public bool HasGeneratorAttribute(ISymbol symbol)
     {
         return symbol

@@ -1,5 +1,6 @@
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
+using GrpcSafety.Analyzers.Configuration;
 
 namespace GrpcSafety.Analyzers.Protobuf;
 
@@ -7,7 +8,7 @@ internal interface IProtoContractResolver
 {
     (ProtectionState State, string? Reason) ResolveIdempotency(
         ProtoMethodIdentity method,
-        bool requireExplicit,
+        GrpcSafetyOptions options,
         CancellationToken cancellationToken
     );
 
