@@ -17,13 +17,16 @@ namespace GrpcSafety.Analyzers.Tests.TestSupport;
 
 internal sealed class GrpcAnalyzerTest : CSharpAnalyzerTest<GrpcSafetyAnalyzer, DefaultVerifier>
 {
+    // The resolved references are cached per instance, so every test must share this one.
+    private static readonly ReferenceAssemblies SharedReferences = new(
+        "net11.0",
+        new PackageIdentity("Microsoft.NETCore.App.Ref", "11.0.1"),
+        Path.Combine("ref", "net11.0")
+    );
+
     public GrpcAnalyzerTest()
     {
-        ReferenceAssemblies = new ReferenceAssemblies(
-            "net11.0",
-            new PackageIdentity("Microsoft.NETCore.App.Ref", "11.0.1"),
-            Path.Combine("ref", "net11.0")
-        );
+        ReferenceAssemblies = SharedReferences;
 
         TestState.AdditionalReferences.AddRange([
             MetadataReference.CreateFromFile(typeof(ClientBase).Assembly.Location),
