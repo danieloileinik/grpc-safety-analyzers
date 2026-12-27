@@ -2,8 +2,8 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
     <IsPackable>true</IsPackable>
-    <Version>0.8.0</Version>
-    <Description>Roslyn diagnostics for gRPC deadlines, context propagation, retries, hedging, and idempotency.</Description>
+    <Version>1.0.0</Version>
+    <Description>Roslyn analyzers and code fixes for gRPC deadlines, cancellation, streams, retries, hedging, and idempotency.</Description>
     <Authors>Daniil Oleinic</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/danieloileinik/grpc-safety-analyzers</PackageProjectUrl>

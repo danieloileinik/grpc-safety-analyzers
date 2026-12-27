@@ -15,7 +15,7 @@ Add the package to the project that **calls** the gRPC service. It requires
 Roslyn 4.14 or later (.NET SDK 9.0.300, Visual Studio 2022 17.14).
 
 ```xml
-<PackageReference Include="GrpcSafety.Analyzers" Version="0.8.0" PrivateAssets="all" />
+<PackageReference Include="GrpcSafety.Analyzers" Version="1.0.0" PrivateAssets="all" />
 ```
 
 ## Rules
