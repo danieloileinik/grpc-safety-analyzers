@@ -49,7 +49,9 @@ internal sealed class CallAnalysisPipeline
 
         var enclosing = _handlers.FindEnclosingSymbol(call, cancellationToken);
         var parent = _handlers.FindContext(enclosing, cancellationToken);
-        var inheritedDeadline = ResolveInheritedDeadline(configuration, enclosing, parent, options);
+        var inheritedDeadline = options.IsProtectedClient(call.ClientType)
+            ? ProtectionState.Protected
+            : ResolveInheritedDeadline(configuration, enclosing, parent, options);
 
         var arguments = _arguments.Resolve(call, cancellationToken);
         var deadline = _deadlines.Resolve(call, arguments, parent, cancellationToken);

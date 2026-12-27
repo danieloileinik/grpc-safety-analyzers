@@ -13,13 +13,15 @@ internal readonly struct GrpcSafetyOptions(
     bool requireStreamingDeadline = true,
     ImmutableArray<string> safeMethodPrefixes = default,
     int deadlineSeconds = GrpcSafetyOptions.DefaultDeadlineSeconds,
-    ImmutableArray<string> deadlineInterceptors = default
+    ImmutableArray<string> deadlineInterceptors = default,
+    ImmutableArray<string> protectedClients = default
 )
 {
     private const int DefaultDeadlineSeconds = 30;
 
     private readonly ImmutableArray<string> _safeMethodPrefixes = safeMethodPrefixes;
     private readonly ImmutableArray<string> _deadlineInterceptors = deadlineInterceptors;
+    private readonly ImmutableArray<string> _protectedClients = protectedClients;
 
     public bool Strict { get; } = strict;
     public bool RequireExplicitIdempotency { get; } = requireExplicitIdempotency;
@@ -31,6 +33,10 @@ internal readonly struct GrpcSafetyOptions(
     // The default instance has no prefix array.
     public ImmutableArray<string> SafeMethodPrefixes =>
         _safeMethodPrefixes.IsDefault ? [] : _safeMethodPrefixes;
+
+    // The setup of such a client adds a deadline, but another project contains it.
+    public bool IsProtectedClient(ITypeSymbol? client) =>
+        client is not null && IsListed(client, _protectedClients);
 
     // An interceptor that derives from a listed one adds the same deadline.
     public bool IsDeadlineInterceptor(ITypeSymbol interceptor)
@@ -70,7 +76,8 @@ internal readonly struct GrpcSafetyOptions(
             && seconds > 0
                 ? seconds
                 : DefaultDeadlineSeconds,
-            List("grpc_safety.deadline_interceptors")
+            List("grpc_safety.deadline_interceptors"),
+            List("grpc_safety.protected_clients")
         );
 
         string? Value(string key) =>

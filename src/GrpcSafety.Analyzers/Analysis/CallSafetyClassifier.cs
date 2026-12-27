@@ -48,7 +48,9 @@ internal static class CallSafetyClassifier
                 (_, _, ProtectionState.Unprotected, _) => DiagnosticDescriptors.MissingDeadline,
                 _ when unboundedChildDeadline is not null =>
                     DiagnosticDescriptors.UnboundedChildDeadline,
-                _ when obstacle is not null && explicitDeadline is ProtectionState.Unprotected =>
+                _ when obstacle is not null
+                        && explicitDeadline is ProtectionState.Unprotected
+                        && deadline is not ProtectionState.Protected =>
                     DiagnosticDescriptors.UnresolvedClientSetup,
                 _ => null,
             };
