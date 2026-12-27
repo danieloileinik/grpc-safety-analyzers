@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -19,38 +18,20 @@ internal sealed class RpcHandlerRecognizer(GrpcSymbols symbols)
         return model.GetEnclosingSymbol(call.Invocation.Syntax.SpanStart, cancellationToken);
     }
 
+    // Helpers and interceptors that receive the parent context can forward it like a handler.
     public IParameterSymbol? FindContext(ISymbol? enclosing, CancellationToken cancellationToken)
     {
         for (var current = enclosing; current is not null; current = current.ContainingSymbol)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (current is not IMethodSymbol { IsOverride: true } method)
-                continue;
-
-            var context = method.Parameters.FirstOrDefault(parameter =>
-                GrpcSymbols.Is(parameter.Type, symbols.ServerCallContext)
-            );
-            if (context is null)
-                continue;
-
-            for (
-                var overridden = method.OverriddenMethod;
-                overridden is not null;
-                overridden = overridden.OverriddenMethod
-            )
-                if (
-                    overridden.ContainingType.Name.EndsWith("Base", StringComparison.Ordinal)
-                    && (
-                        symbols.HasGeneratorAttribute(overridden)
-                        || symbols.HasGeneratorAttribute(overridden.ContainingType)
-                    )
-                    && overridden.Parameters.Length > context.Ordinal
-                    && GrpcSymbols.Is(
-                        overridden.Parameters[context.Ordinal].Type,
-                        symbols.ServerCallContext
-                    )
+            if (
+                current is IMethodSymbol method
+                && method.Parameters.FirstOrDefault(parameter =>
+                    GrpcSymbols.Is(parameter.Type, symbols.ServerCallContext)
                 )
-                    return context;
+                    is { } context
+            )
+                return context;
         }
 
         return null;

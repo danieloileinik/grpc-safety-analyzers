@@ -122,16 +122,19 @@ public sealed class MissingDeadlinePropagationTests
         await verification;
     }
 
-    [Fact]
-    public async Task SeparateHelperMethodIsOutsideHandlerScope()
+    [Theory]
+    [InlineData("ServerCallContext context", true)]
+    [InlineData("HelloRequest request, ServerCallContext parent", true)]
+    [InlineData("HelloRequest request", false)]
+    public async Task HelperInheritsOnlyAContextItReceives(string parameters, bool inherits)
     {
         // Arrange
         var test = new GrpcAnalyzerTest
         {
             TestCode = GrpcHandlerSource.Wrap(
-                "Forward(context);",
+                "",
                 $$"""
-                private static void Forward(ServerCallContext context)
+                private static void Forward({{parameters}})
                 {
                     {|#0:{{GrpcTestSource.DirectClient}}.SayHello(new HelloRequest())|};
                 }
@@ -139,7 +142,11 @@ public sealed class MissingDeadlinePropagationTests
             ),
         };
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+            new DiagnosticResult(
+                inherits
+                    ? DiagnosticDescriptors.MissingDeadlinePropagation
+                    : DiagnosticDescriptors.MissingDeadline
+            ).WithLocation(0)
         );
 
         // Act
@@ -255,7 +262,7 @@ public sealed class MissingDeadlinePropagationTests
     }
 
     [Fact]
-    public async Task UnrelatedBaseWithContextParameterIsNotAnRpcHandler()
+    public async Task AnyOverrideWithContextParameterCanForwardIt()
     {
         // Arrange
         var test = new GrpcAnalyzerTest
@@ -280,7 +287,7 @@ public sealed class MissingDeadlinePropagationTests
             )
         );
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0)
         );
 
         // Act
