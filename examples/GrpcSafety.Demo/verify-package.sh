@@ -20,6 +20,7 @@ cmp "$scratch/feed/GrpcSafety.Analyzers.$version.nupkg" "$installed/grpcsafety.a
 cmp README.md "$installed/README.md"
 test -s "$installed/analyzers/dotnet/cs/GrpcSafety.Analyzers.dll"
 test -s "$installed/analyzers/dotnet/cs/GrpcSafety.Analyzers.CodeFixes.dll"
+test -s "$installed/buildTransitive/GrpcSafety.Analyzers.targets"
 
 build_demo() {
   dotnet build "$demo" --configuration Release --nologo --no-restore \
@@ -27,7 +28,7 @@ build_demo() {
 }
 
 build_demo | tee "$scratch/warnings.log"
-for rule in GRPC001 GRPC002 GRPC003 GRPC004 GRPC005 GRPC006 GRPC007 GRPC008; do
+for rule in GRPC{001..015}; do
   if ! awk -v rule="$rule" 'index($0, "warning " rule ":") { found = 1 } END { exit !found }' "$scratch/warnings.log"; then
     printf 'Missing expected diagnostic %s\n' "$rule" >&2
     exit 1

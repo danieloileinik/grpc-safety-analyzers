@@ -7,7 +7,7 @@ insert_final_newline = true
 indent_style = space
 indent_size = 4
 
-[*.{csproj,props,slnx,json}]
+[*.{csproj,props,targets,slnx,json}]
 indent_size = 2
 
 [*.cs]
@@ -21,8 +21,17 @@ dotnet_diagnostic.GRPC005.severity = warning
 dotnet_diagnostic.GRPC006.severity = warning
 dotnet_diagnostic.GRPC007.severity = warning
 dotnet_diagnostic.GRPC008.severity = warning
+dotnet_diagnostic.GRPC009.severity = warning
+dotnet_diagnostic.GRPC010.severity = warning
+dotnet_diagnostic.GRPC011.severity = warning
+dotnet_diagnostic.GRPC012.severity = warning
+dotnet_diagnostic.GRPC013.severity = warning
+dotnet_diagnostic.GRPC014.severity = suggestion
+dotnet_diagnostic.GRPC015.severity = suggestion
 grpc_safety.strict = false
 grpc_safety.require_explicit_idempotency = false
 
-# Release tracking starts when the first supported analyzer release is prepared.
-dotnet_diagnostic.RS2008.severity = none
+# The build output hides suggestions, but the demo has to show every rule.
+[examples/**.cs]
+dotnet_diagnostic.GRPC014.severity = warning
+dotnet_diagnostic.GRPC015.severity = warning

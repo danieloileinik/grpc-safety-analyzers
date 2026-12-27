@@ -6,6 +6,7 @@ namespace GrpcSafety.Analyzers;
 internal static class DiagnosticDescriptors
 {
     private const string Category = "GrpcSafety";
+    private const string HelpLink = "https://github.com/danieloileinik/grpc-safety-analyzers#rules";
 
     public static readonly DiagnosticDescriptor MissingDeadline = Create(
         DiagnosticIds.MissingDeadline,
@@ -141,6 +142,15 @@ internal static class DiagnosticDescriptors
         DiagnosticSeverity severity = DiagnosticSeverity.Warning
     )
     {
-        return new DiagnosticDescriptor(id, title, message, Category, severity, true, description);
+        return new DiagnosticDescriptor(
+            id,
+            title,
+            message,
+            Category,
+            severity,
+            true,
+            description,
+            HelpLink
+        );
     }
 }

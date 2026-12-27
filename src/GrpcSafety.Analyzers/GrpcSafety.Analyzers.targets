@@ -1,0 +1,6 @@
+<Project>
+  <!-- The analyzer reads the contracts that Grpc.Tools compiles. -->
+  <ItemGroup Condition="'$(GrpcSafetyIncludeProtobufFiles)' != 'false'">
+    <AdditionalFiles Include="@(Protobuf)" Exclude="@(AdditionalFiles)" Visible="false" />
+  </ItemGroup>
+</Project>

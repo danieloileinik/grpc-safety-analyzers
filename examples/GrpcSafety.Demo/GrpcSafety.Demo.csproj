@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <WarningsNotAsErrors>$(WarningsNotAsErrors);GRPC001;GRPC002;GRPC003;GRPC004;GRPC005;GRPC006;GRPC007;GRPC008</WarningsNotAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);GRPC001;GRPC002;GRPC003;GRPC004;GRPC005;GRPC006;GRPC007;GRPC008;GRPC009;GRPC010;GRPC011;GRPC012;GRPC013;GRPC014;GRPC015</WarningsNotAsErrors>
     <DefineConstants Condition="'$(ShowFixedExamples)' == 'true'"
       >$(DefineConstants);FIXED_EXAMPLES</DefineConstants>
   </PropertyGroup>
@@ -10,7 +10,6 @@
     <PackageReference Include="Grpc.Net.Client" />
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
     <Protobuf Include="orders.proto" GrpcServices="Both" />
-    <AdditionalFiles Include="orders.proto" />
   </ItemGroup>
   <ItemGroup Condition="'$(AnalyzerPackageVersion)' == ''">
     <ProjectReference
@@ -24,6 +23,11 @@
       OutputItemType="Analyzer"
     />
   </ItemGroup>
+  <!-- The package imports the same file automatically. -->
+  <Import
+    Project="../../src/GrpcSafety.Analyzers/GrpcSafety.Analyzers.targets"
+    Condition="'$(AnalyzerPackageVersion)' == ''"
+  />
   <ItemGroup Condition="'$(AnalyzerPackageVersion)' != ''">
     <PackageReference
       Include="GrpcSafety.Analyzers"

@@ -1,0 +1,13 @@
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|-------
+GRPC007 | GrpcSafety | Warning | Updated gRPC call options are discarded
+GRPC008 | GrpcSafety | Warning | gRPC deadline has already expired
+GRPC009 | GrpcSafety | Warning | Shifted parent deadline may be rejected
+GRPC010 | GrpcSafety | Warning | gRPC method selector matches no RPC
+GRPC011 | GrpcSafety | Warning | gRPC attempts exceed the channel limit
+GRPC012 | GrpcSafety | Warning | gRPC deadline is computed once and reused
+GRPC013 | GrpcSafety | Warning | Blocking gRPC call in an async function
+GRPC014 | GrpcSafety | Info | Child gRPC deadline ignores the parent deadline
+GRPC015 | GrpcSafety | Info | gRPC client setup is not analyzed

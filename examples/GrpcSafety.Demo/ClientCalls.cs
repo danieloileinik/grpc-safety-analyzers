@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Grpc.Net.Client.Configuration;
@@ -8,6 +9,10 @@ namespace GrpcSafety.Demo;
 
 public static class ClientCalls
 {
+#if !FIXED_EXAMPLES
+    private static readonly DateTime SharedDeadline = DateTime.UtcNow.AddSeconds(5);
+#endif
+
     public static void CallWithoutDeadline(OrderRequest request)
     {
         using var channel = GrpcChannel.ForAddress("https://localhost:5001");
@@ -56,6 +61,81 @@ public static class ClientCalls
 #else
         client.GetInvoice(request, deadline: DateTime.UtcNow.AddSeconds(-1)); // GRPC008
 #endif
+    }
+
+    public static void CallWithSharedDeadline(OrderRequest request)
+    {
+        using var channel = GrpcChannel.ForAddress("https://localhost:5001");
+        var client = new Orders.OrdersClient(channel);
+
+#if FIXED_EXAMPLES
+        client.GetInvoice(request, deadline: DateTime.UtcNow.AddSeconds(5));
+#else
+        client.GetInvoice(request, deadline: SharedDeadline); // GRPC012
+#endif
+    }
+
+    public static async Task CallFromAsyncMethod(OrderRequest request)
+    {
+        using var channel = GrpcChannel.ForAddress("https://localhost:5001");
+        var client = new Orders.OrdersClient(channel);
+        await Task.Yield();
+
+#if FIXED_EXAMPLES
+        await client.GetInvoiceAsync(request, deadline: DateTime.UtcNow.AddSeconds(5));
+#else
+        client.GetInvoice(request, deadline: DateTime.UtcNow.AddSeconds(5)); // GRPC013
+#endif
+    }
+
+    public static void CallWithUnknownClient(Orders.OrdersClient client, OrderRequest request)
+    {
+#if FIXED_EXAMPLES
+        client.GetInvoice(request, deadline: DateTime.UtcNow.AddSeconds(5));
+#else
+        client.GetInvoice(request); // GRPC015
+#endif
+    }
+
+    public static void CallWithSelectedMethod(OrderRequest request)
+    {
+        using var channel = GrpcChannel.ForAddress(
+            "https://localhost:5001",
+            new GrpcChannelOptions
+            {
+#if FIXED_EXAMPLES
+                MaxRetryAttempts = 6,
+#endif
+                ServiceConfig = new ServiceConfig
+                {
+                    MethodConfigs =
+                    {
+                        new MethodConfig
+                        {
+                            Names =
+                            {
+#if FIXED_EXAMPLES
+                                new MethodName
+                                {
+                                    Service = "demo.orders.Orders",
+                                    Method = "GetInvoice",
+                                }
+#else
+                                new MethodName
+                                {
+                                    Service = "GrpcSafety.Demo.Orders", // GRPC010
+                                    Method = "GetInvoice",
+                                }
+#endif
+                            },
+                            HedgingPolicy = new HedgingPolicy { MaxAttempts = 6 }, // GRPC011
+                        },
+                    },
+                },
+            }
+        );
+        var client = new Orders.OrdersClient(channel);
+        client.GetInvoice(request, deadline: DateTime.UtcNow.AddSeconds(5));
     }
 
     public static void CallWithHedging(OrderRequest request)
