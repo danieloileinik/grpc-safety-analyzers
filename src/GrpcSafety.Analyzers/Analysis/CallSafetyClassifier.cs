@@ -10,7 +10,7 @@ internal static class CallSafetyClassifier
         bool inRpcHandler,
         RetrySafety retry,
         bool missingCancellation = false,
-        Location? invalidDeadline = null,
+        (DiagnosticDescriptor Rule, Location Location)? deadlineProblem = null,
         int? parentContextPosition = null
     )
     {
@@ -28,33 +28,33 @@ internal static class CallSafetyClassifier
                 ? deadline
                 : ProtectionState.Unknown;
 
-        // Fix a rejected deadline before reporting missing protections on the same call.
-        var diagnostic = (
-            invalidDeadline,
-            deadlinePropagation,
-            missingCancellation,
-            deadline,
-            retry.HasConfirmedMultipleAttempts
-        ) switch
-        {
-            (not null, _, _, _, _) => DiagnosticDescriptors.InvalidDeadlineKind,
-            (_, ProtectionState.Unprotected, _, _, _) =>
-                DiagnosticDescriptors.MissingDeadlinePropagation,
-            (_, _, true, _, _) => DiagnosticDescriptors.MissingCancellationPropagation,
-            (_, _, _, ProtectionState.Unprotected, true) =>
-                DiagnosticDescriptors.RetryWithoutDeadline,
-            (_, _, _, ProtectionState.Unprotected, _) => DiagnosticDescriptors.MissingDeadline,
-            _ => null,
-        };
+        // Fix a rejected or expired deadline before reporting other missing protections.
+        var diagnostic =
+            deadlineProblem?.Rule
+            ?? (
+                deadlinePropagation,
+                missingCancellation,
+                deadline,
+                retry.HasConfirmedMultipleAttempts
+            ) switch
+            {
+                (ProtectionState.Unprotected, _, _, _) =>
+                    DiagnosticDescriptors.MissingDeadlinePropagation,
+                (_, true, _, _) => DiagnosticDescriptors.MissingCancellationPropagation,
+                (_, _, ProtectionState.Unprotected, true) =>
+                    DiagnosticDescriptors.RetryWithoutDeadline,
+                (_, _, ProtectionState.Unprotected, _) => DiagnosticDescriptors.MissingDeadline,
+                _ => null,
+            };
 
         return new CallSafetyClassification(
             deadline,
             deadlinePropagation,
             retry.State,
             diagnostic,
-            invalidDeadline,
+            deadlineProblem?.Location,
             parentContextPosition,
-            retry.DefaultPolicyMethod
+            retry.RetryIssue
         );
     }
 }

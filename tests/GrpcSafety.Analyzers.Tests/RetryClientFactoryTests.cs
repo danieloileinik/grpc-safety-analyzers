@@ -231,6 +231,62 @@ public sealed class RetryClientFactoryTests
         await verification;
     }
 
+    [Theory]
+    [InlineData("services.AddGrpcClient<OtherGreeter.OtherGreeterClient>();", true)]
+    [InlineData(
+        "services.AddGrpcClient<OtherGreeter.OtherGreeterClient>().EnableCallContextPropagation();",
+        false
+    )]
+    [InlineData(
+        "services.AddGrpcClient<OtherGreeter.OtherGreeterClient>(); services.AddGrpcClient<OtherGreeter.OtherGreeterClient>();",
+        false
+    )]
+    [InlineData(
+        "services.AddGrpcClient<OtherGreeter.OtherGreeterClient>(); services.AddTransient<OtherGreeter.OtherGreeterClient>();",
+        false
+    )]
+    public async Task ClientRegistrationsAreIndependentAcrossFiles(string other, bool warnForOther)
+    {
+        // Arrange
+        var test = CreateTest("{|#0:client.SayHello(new HelloRequest())|};");
+        var call = "second.SayHello(new HelloRequest())";
+        test.TestState.Sources.Add(
+            (
+                "AnotherClient.cs",
+                $$"""
+                using GrpcSafety.Analyzers.Tests.Fixtures;
+                using Microsoft.Extensions.DependencyInjection;
+
+                public sealed class AnotherCaller(OtherGreeter.OtherGreeterClient second)
+                {
+                    public static void Setup(IServiceCollection services)
+                    {
+                        {{other}}
+                    }
+
+                    public void Invoke()
+                    {
+                        {{(warnForOther ? "{|#1:" + call + "|}" : call)}};
+                    }
+                }
+                """
+            )
+        );
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
+        if (warnForOther)
+            test.ExpectedDiagnostics.Add(
+                new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(1)
+            );
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
     private static GrpcAnalyzerTest CreateTest(
         string body,
         string extension = "",

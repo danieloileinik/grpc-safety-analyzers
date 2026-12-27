@@ -1,15 +1,21 @@
-using System.Collections.Immutable;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
-using Microsoft.CodeAnalysis;
 
 namespace GrpcSafety.Analyzers.Protobuf;
 
 internal interface IProtoContractResolver
 {
-    // Explicit proto declarations override method naming heuristics.
-    ProtectionState ResolveIdempotency(
+    (ProtectionState State, string? Reason) ResolveIdempotency(
         ProtoMethodIdentity method,
-        ImmutableArray<AdditionalText> additionalFiles,
-        CancellationToken cancellationToken);
+        bool requireExplicit,
+        CancellationToken cancellationToken
+    );
+
+    ProtoService? FindService(string fullName, CancellationToken cancellationToken);
+
+    (string FullName, ProtoService Service)? FindClientService(
+        string csharpNamespace,
+        string serviceName,
+        CancellationToken cancellationToken
+    );
 }

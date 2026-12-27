@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
@@ -14,30 +15,27 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
     private readonly INamedTypeSymbol? _builder = symbols.Compilation.GetTypeByMetadataName(
         "Microsoft.Extensions.DependencyInjection.IHttpClientBuilder"
     );
-
     private readonly INamedTypeSymbol? _channelExtensions =
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.GrpcHttpClientBuilderExtensions"
         );
-
+    private readonly INamedTypeSymbol? _httpExtensions = symbols.Compilation.GetTypeByMetadataName(
+        "Microsoft.Extensions.DependencyInjection.HttpClientBuilderExtensions"
+    );
     private readonly INamedTypeSymbol? _clientExtensions =
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.GrpcClientServiceExtensions"
         );
-
     private readonly ConcurrentDictionary<INamedTypeSymbol, ClientConfiguration> _clients = new(
         SymbolEqualityComparer.Default
     );
-
     private readonly INamedTypeSymbol? _deadlinePropagationExtensions =
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.GrpcServerHttpClientBuilderExtensions"
         );
-
     private readonly INamedTypeSymbol? _factoryOptions = symbols.Compilation.GetTypeByMetadataName(
         "Grpc.Net.ClientFactory.GrpcClientFactoryOptions"
     );
-
     private readonly INamedTypeSymbol? _services = symbols.Compilation.GetTypeByMetadataName(
         "Microsoft.Extensions.DependencyInjection.IServiceCollection"
     );
@@ -57,8 +55,10 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.OptionsServiceCollectionExtensions"
         );
-
-    private readonly LocalValueResolver _locals = new(symbols.Compilation);
+    private readonly object _indexGate = new();
+    private RegistrationMap? _index;
+    private readonly LocalValueResolver _locals = symbols.Locals;
+    private readonly TransportHandlerRecognizer _transports = new(symbols);
 
     public ClientConfiguration Resolve(INamedTypeSymbol client, CancellationToken cancellationToken)
     {
@@ -67,12 +67,18 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
         return _clients.GetOrAdd(client, type => FindRegistration(type, cancellationToken));
     }
 
-    private ClientConfiguration FindRegistration(
-        INamedTypeSymbol client,
-        CancellationToken cancellationToken
-    )
+    private RegistrationMap GetIndex(CancellationToken cancellationToken)
     {
-        IInvocationOperation? registration = null;
+        lock (_indexGate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _index ??= BuildIndex(cancellationToken);
+        }
+    }
+
+    private RegistrationMap BuildIndex(CancellationToken cancellationToken)
+    {
+        var map = new RegistrationMap();
         foreach (var tree in symbols.Compilation.SyntaxTrees)
         {
             var model = symbols.Compilation.GetSemanticModel(tree);
@@ -84,35 +90,62 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (
-                    model.GetOperation(syntax, cancellationToken)
-                    is not IInvocationOperation invocation
+                    !MayChangeRegistrations(syntax)
+                    || model.GetOperation(syntax, cancellationToken)
+                        is not IInvocationOperation call
                 )
                     continue;
-                var method = invocation.TargetMethod;
+
+                var method = call.TargetMethod;
                 if (
                     method.Name is "AddGrpcClient"
                     && GrpcSymbols.Is(method.ContainingType, _clientExtensions)
                     && method.TypeArguments.Length == 1
-                    && SymbolEqualityComparer.Default.Equals(method.TypeArguments[0], client)
                 )
                 {
-                    if (registration is not null)
-                        return ClientConfiguration.Opaque;
-                    registration = invocation;
+                    map.Add(method.TypeArguments[0], syntax);
                 }
-                else if (IsConflictingRegistration(invocation, client))
+                else if (ConfiguresFactoryOptions(call))
                 {
-                    return ClientConfiguration.Opaque;
+                    map.HasGlobalConflict = true;
+                    return map;
+                }
+                else if (ChangesServiceCollection(call))
+                {
+                    foreach (var type in method.TypeArguments)
+                        map.Add(type, null);
+                    foreach (var argument in call.Arguments)
+                        map.AddConflicts(argument.Value);
                 }
             }
         }
 
-        if (registration is null)
+        return map;
+    }
+
+    private ClientConfiguration FindRegistration(
+        INamedTypeSymbol client,
+        CancellationToken cancellationToken
+    )
+    {
+        var map = GetIndex(cancellationToken);
+        if (map.HasGlobalConflict)
+            return ClientConfiguration.Opaque;
+        if (!map.Registrations.TryGetValue(client, out var syntax))
             return ClientConfiguration.Unresolved;
         if (
-            IsConditional(registration.Syntax)
+            syntax is null
+            || symbols
+                .Compilation.GetSemanticModel(syntax.SyntaxTree)
+                .GetOperation(syntax, cancellationToken)
+                is not IInvocationOperation registration
+        )
+            return ClientConfiguration.Opaque;
+
+        if (
+            IsConditional(registration.Syntax, cancellationToken)
             || registration.Arguments.Any(argument => argument.Parameter?.Name is "name")
-            || !TryReadLiteralAssignment(registration, "Address", cancellationToken, out _)
+            || !OnlyConfiguresAddress(registration, cancellationToken)
         )
             return ClientConfiguration.Opaque;
 
@@ -155,7 +188,8 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
                     continue;
 
                 if (
-                    IsConditional(identifier)
+                    IsConditional(identifier, cancellationToken)
+                    || !AlwaysReachesBuilderUse(model, terminal.Syntax, identifier)
                     || model.GetOperation(identifier, cancellationToken)
                         is not ILocalReferenceOperation reference
                     || !ReadChain(
@@ -185,6 +219,33 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
         );
     }
 
+    private static bool AlwaysReachesBuilderUse(
+        SemanticModel model,
+        SyntaxNode registration,
+        IdentifierNameSyntax reference
+    )
+    {
+        var start = registration.FirstAncestorOrSelf<LocalDeclarationStatementSyntax>();
+        var end = reference.FirstAncestorOrSelf<ExpressionStatementSyntax>();
+        if (start is null || end is null || start.Span.End > end.SpanStart)
+            return false;
+
+        // AnalyzeControlFlow expects statements from the same block or top-level program.
+        if (
+            start.Parent != end.Parent
+            && !(start.Parent is GlobalStatementSyntax && end.Parent is GlobalStatementSyntax)
+        )
+            return false;
+
+        return model.AnalyzeControlFlow(start, end)
+            is {
+                Succeeded: true,
+                EndPointIsReachable: true,
+                ExitPoints.IsEmpty: true,
+                EntryPoints.IsEmpty: true
+            };
+    }
+
     private bool ReadChain(
         IOperation start,
         ref bool? suppressContextNotFoundErrors,
@@ -203,20 +264,12 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
                 && GrpcSymbols.Is(method.ContainingType, _deadlinePropagationExtensions)
             )
             {
-                if (
-                    !TryReadLiteralAssignment(
-                        next,
-                        "SuppressContextNotFoundErrors",
-                        cancellationToken,
-                        out var value
-                    )
-                )
+                if (!TryReadContextSuppression(next, cancellationToken, out var suppress))
                     return false;
 
                 // Each registration adds an interceptor. All must allow a missing context.
                 suppressContextNotFoundErrors =
-                    suppressContextNotFoundErrors is not false
-                    && value?.ConstantValue is { HasValue: true, Value: true };
+                    suppressContextNotFoundErrors is not false && suppress;
             }
             else if (
                 method.Name is "ConfigureChannel"
@@ -226,7 +279,7 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
             {
                 // All callbacks contribute to the final channel configuration in registration order.
             }
-            else
+            else if (!IsNeutral(next, cancellationToken))
             {
                 return false;
             }
@@ -235,6 +288,22 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
         }
 
         return true;
+    }
+
+    // These extensions cannot add a deadline or change the retry policy.
+    private bool IsNeutral(IInvocationOperation invocation, CancellationToken cancellationToken)
+    {
+        var method = invocation.TargetMethod;
+        return method.Name switch
+        {
+            "AddCallCredentials" => GrpcSymbols.Is(method.ContainingType, _channelExtensions),
+            "SetHandlerLifetime" => GrpcSymbols.Is(method.ContainingType, _httpExtensions),
+            "ConfigurePrimaryHttpMessageHandler" => GrpcSymbols.Is(
+                method.ContainingType,
+                _httpExtensions
+            ) && _transports.ReturnsTransport(invocation, cancellationToken),
+            _ => false,
+        };
     }
 
     private IInvocationOperation? FluentParent(IOperation operation)
@@ -256,22 +325,36 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
             : null;
     }
 
-    private bool TryReadLiteralAssignment(
+    // The address may be a runtime value. Other factory options can add deadlines or interceptors.
+    private bool OnlyConfiguresAddress(
+        IInvocationOperation registration,
+        CancellationToken cancellationToken
+    ) =>
+        registration
+            .Arguments.Where(argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)
+            .All(argument =>
+                _locals.ResolveLambda(argument.Value, cancellationToken) is { } lambda
+                && lambda
+                    .Body.Descendants()
+                    .OfType<IParameterReferenceOperation>()
+                    .Where(reference => GrpcSymbols.Is(reference.Type, _factoryOptions))
+                    .All(reference =>
+                        reference.Parent is IPropertyReferenceOperation { Property.Name: "Address" }
+                    )
+            );
+
+    private bool TryReadContextSuppression(
         IInvocationOperation invocation,
-        string allowedProperty,
         CancellationToken cancellationToken,
-        out IOperation? value
+        out bool suppress
     )
     {
-        value = null;
+        suppress = false;
         foreach (var argument in invocation.Arguments)
         {
             if (argument.Parameter?.Type.TypeKind is not TypeKind.Delegate)
                 continue;
-            var operation = _locals.Resolve(argument.Value, cancellationToken);
-            if (operation is IDelegateCreationOperation delegateCreation)
-                operation = delegateCreation.Target;
-            if (operation is not IAnonymousFunctionOperation lambda)
+            if (_locals.ResolveLambda(argument.Value, cancellationToken) is not { } lambda)
                 return false;
 
             foreach (var statement in lambda.Body.Operations)
@@ -284,47 +367,72 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
                         {
                             Operation: ISimpleAssignmentOperation
                             {
-                                Target: IPropertyReferenceOperation property
-                            } assignment
+                                Target: IPropertyReferenceOperation
+                                {
+                                    Property.Name: "SuppressContextNotFoundErrors",
+                                    Instance: IParameterReferenceOperation parameter
+                                },
+                                Value.ConstantValue: { HasValue: true, Value: bool value }
+                            }
                         }
-                    || property.Property.Name != allowedProperty
-                    || property.Instance is not IParameterReferenceOperation parameter
                     || !lambda.Symbol.Parameters.Contains(
                         parameter.Parameter,
                         SymbolEqualityComparer.Default
                     )
-                    || !IsLiteralValue(assignment.Value)
                 )
                     return false;
 
-                value = DeadlineResolver.Unwrap(assignment.Value);
+                suppress = value;
             }
         }
 
         return true;
     }
 
-    private bool IsLiteralValue(IOperation operation)
+    // Binding every call in the project is slow, so names are compared before semantic analysis.
+    private static bool MayChangeRegistrations(InvocationExpressionSyntax invocation)
     {
-        operation = DeadlineResolver.Unwrap(operation)!;
-        return operation.ConstantValue.HasValue
-            || (
-                operation is IObjectCreationOperation { Initializer: null } creation
-                && GrpcSymbols.Is(creation.Type, symbols.Uri)
-                && creation.Arguments.All(argument => argument.Value.ConstantValue.HasValue)
+        var name = invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax member => member.Name,
+            MemberBindingExpressionSyntax binding => binding.Name,
+            SimpleNameSyntax simple => simple,
+            _ => null,
+        };
+
+        return name?.Identifier.ValueText
+            is "AddGrpcClient"
+                or "Configure"
+                or "ConfigureAll"
+                or "PostConfigure"
+                or "PostConfigureAll"
+                or "Add"
+                or "AddSingleton"
+                or "AddScoped"
+                or "AddTransient"
+                or "TryAdd"
+                or "TryAddSingleton"
+                or "TryAddScoped"
+                or "TryAddTransient"
+                or "TryAddEnumerable"
+                or "Replace"
+                or "RemoveAll";
+    }
+
+    private bool ConfiguresFactoryOptions(IInvocationOperation invocation)
+    {
+        var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
+        return method.Name is "Configure" or "ConfigureAll" or "PostConfigure" or "PostConfigureAll"
+            && GrpcSymbols.Is(method.ContainingType, _optionsExtensions)
+            && invocation.TargetMethod.TypeArguments.Any(type =>
+                GrpcSymbols.Is(type, _factoryOptions)
             );
     }
 
-    private bool IsConflictingRegistration(IInvocationOperation invocation, INamedTypeSymbol client)
+    private bool ChangesServiceCollection(IInvocationOperation invocation)
     {
         var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
-        if (method.Name is "Configure" or "ConfigureAll" or "PostConfigure" or "PostConfigureAll")
-            return GrpcSymbols.Is(method.ContainingType, _optionsExtensions)
-                && invocation.TargetMethod.TypeArguments.Any(type =>
-                    GrpcSymbols.Is(type, _factoryOptions)
-                );
-
-        var changesServices = method.Name switch
+        return method.Name switch
         {
             "AddSingleton" or "AddScoped" or "AddTransient" => GrpcSymbols.Is(
                 method.ContainingType,
@@ -339,61 +447,84 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
             or "RemoveAll" => GrpcSymbols.Is(method.ContainingType, _descriptorExtensions),
             "Add" => method.Parameters.Length == 1
                 && GrpcSymbols.Is(method.Parameters[0].Type, _serviceDescriptor)
-                && DeadlineResolver.Unwrap(invocation.Instance)?.Type is INamedTypeSymbol receiver
+                && LocalValueResolver.Unwrap(invocation.Instance)?.Type is INamedTypeSymbol receiver
                 && (
                     GrpcSymbols.Is(receiver, _services)
                     || receiver.AllInterfaces.Any(type => GrpcSymbols.Is(type, _services))
                 ),
             _ => false,
         };
-
-        return changesServices
-            && (
-                invocation.TargetMethod.TypeArguments.Any(type =>
-                    SymbolEqualityComparer.Default.Equals(type, client)
-                ) || invocation.Arguments.Any(argument => MentionsClient(argument.Value, client))
-            );
     }
 
-    private static bool MentionsClient(IOperation operation, INamedTypeSymbol client, int depth = 0)
+    // Build once per compilation. Only syntax and symbols are kept after the scan.
+    private sealed class RegistrationMap
     {
-        if (depth > 32)
-            return true;
-        if (
-            (
-                operation is ITypeOfOperation typeOf
-                && SymbolEqualityComparer.Default.Equals(typeOf.TypeOperand, client)
-            )
-            || (
-                operation is IInvocationOperation invocation
-                && invocation.TargetMethod.TypeArguments.Any(type =>
-                    SymbolEqualityComparer.Default.Equals(type, client)
-                )
-            )
-        )
-            return true;
+        public Dictionary<ITypeSymbol, InvocationExpressionSyntax?> Registrations { get; } =
+            new(SymbolEqualityComparer.Default);
+        public bool HasGlobalConflict { get; set; }
 
-        return operation.ChildOperations.Any(child => MentionsClient(child, client, depth + 1));
+        public void Add(ITypeSymbol type, InvocationExpressionSyntax? registration)
+        {
+            // Null represents a duplicate or an explicit competing registration.
+            Registrations[type] = Registrations.ContainsKey(type) ? null : registration;
+        }
+
+        public void AddConflicts(IOperation operation, int depth = 0)
+        {
+            if (depth > 32)
+            {
+                HasGlobalConflict = true;
+                return;
+            }
+
+            if (operation is ITypeOfOperation typeOf)
+                Add(typeOf.TypeOperand, null);
+            if (operation is IInvocationOperation invocation)
+                foreach (var type in invocation.TargetMethod.TypeArguments)
+                    Add(type, null);
+
+            foreach (var child in operation.ChildOperations)
+                AddConflicts(child, depth + 1);
+        }
     }
 
-    private static bool IsConditional(SyntaxNode syntax)
-    {
-        return syntax
+    private bool IsConditional(SyntaxNode syntax, CancellationToken cancellationToken) =>
+        syntax
             .Ancestors()
             .Any(ancestor =>
-                ancestor
-                    is IfStatementSyntax
-                        or ConditionalExpressionSyntax
-                        or SwitchStatementSyntax
-                        or SwitchExpressionSyntax
-                        or ForStatementSyntax
-                        or ForEachStatementSyntax
-                        or ForEachVariableStatementSyntax
-                        or WhileStatementSyntax
-                        or DoStatementSyntax
-                        or TryStatementSyntax
-                        or AnonymousFunctionExpressionSyntax
-                        or LocalFunctionStatementSyntax
+                ancestor switch
+                {
+                    IfStatementSyntax
+                    or ConditionalExpressionSyntax
+                    or SwitchStatementSyntax
+                    or SwitchExpressionSyntax
+                    or ForStatementSyntax
+                    or ForEachStatementSyntax
+                    or ForEachVariableStatementSyntax
+                    or WhileStatementSyntax
+                    or DoStatementSyntax
+                    or TryStatementSyntax
+                    or LocalFunctionStatementSyntax => true,
+                    AnonymousFunctionExpressionSyntax lambda => !IsHostServicesCallback(
+                        lambda,
+                        cancellationToken
+                    ),
+                    _ => false,
+                }
             );
-    }
+
+    // The host always runs its ConfigureServices callbacks.
+    private bool IsHostServicesCallback(
+        AnonymousFunctionExpressionSyntax lambda,
+        CancellationToken cancellationToken
+    ) =>
+        lambda.Parent is ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call }
+        && symbols
+            .Compilation.GetSemanticModel(call.SyntaxTree)
+            .GetSymbolInfo(call, cancellationToken)
+            .Symbol
+            is IMethodSymbol { Name: "ConfigureServices" } method
+        && method.ContainingNamespace.ToDisplayString()
+            is "Microsoft.Extensions.Hosting"
+                or "Microsoft.AspNetCore.Hosting";
 }

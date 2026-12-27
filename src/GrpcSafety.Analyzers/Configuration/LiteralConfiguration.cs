@@ -7,11 +7,11 @@ namespace GrpcSafety.Analyzers.Configuration;
 internal sealed class LiteralConfiguration(
     IObjectCreationOperation creation,
     ImmutableDictionary<string, IOperation> properties,
-    ImmutableDictionary<string, ImmutableArray<IOperation>> collections)
+    ImmutableDictionary<string, ImmutableArray<IOperation>> collections
+)
 {
     public IObjectCreationOperation Creation { get; } = creation;
-
     public ImmutableDictionary<string, IOperation> Properties { get; } = properties;
-
-    public ImmutableDictionary<string, ImmutableArray<IOperation>> Collections { get; } = collections;
+    public ImmutableDictionary<string, ImmutableArray<IOperation>> Collections { get; } =
+        collections;
 }

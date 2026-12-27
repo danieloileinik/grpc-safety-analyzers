@@ -16,5 +16,7 @@ jobs:
         with:
           global-json-file: global.json
           skip-lts-prepass: true
+      - run: dotnet tool restore
+      - run: dotnet csharpier check .
       - run: dotnet test GrpcSafety.Analyzers.slnx --configuration Release
       - run: bash examples/GrpcSafety.Demo/verify-package.sh

@@ -5,12 +5,12 @@ internal static class RetryCallSource
     public static string Options(string? methods = null, string settings = "")
     {
         return $$"""
-                 new GrpcChannelOptions {
-                     ServiceConfig = new Grpc.Net.Client.Configuration.ServiceConfig {
-                         MethodConfigs = { {{methods ?? DefaultMethod()}} }
-                     }{{settings}}
-                 }
-                 """;
+            new GrpcChannelOptions {
+                ServiceConfig = new Grpc.Net.Client.Configuration.ServiceConfig {
+                    MethodConfigs = { {{methods ?? DefaultMethod()}} }
+                }{{settings}}
+            }
+            """;
     }
 
     public static string DefaultMethod(string policy = RetryTestSource.Retry)
@@ -20,8 +20,9 @@ internal static class RetryCallSource
 
     public static string Client(string? methods = null, string settings = "")
     {
-        return "new Greeter.GreeterClient(GrpcChannel.ForAddress(\"https://localhost\", " + Options(methods, settings) +
-               "))";
+        return "new Greeter.GreeterClient(GrpcChannel.ForAddress(\"https://localhost\", "
+            + Options(methods, settings)
+            + "))";
     }
 
     public static string Wrap(string body, string parameters = "")

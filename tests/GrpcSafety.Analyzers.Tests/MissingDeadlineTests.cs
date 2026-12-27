@@ -11,6 +11,8 @@ public sealed class MissingDeadlineTests
     [InlineData("")]
     [InlineData(", deadline: null")]
     [InlineData(", deadline: DateTime.MaxValue")]
+    [InlineData(", deadline: new DateTime?()")]
+    [InlineData(", deadline: new DateTime?(DateTime.MaxValue)")]
     [InlineData(", deadline: default(DateTime?)")]
     public async Task DirectClientWithoutDeadlineReports(string argument)
     {
@@ -31,6 +33,9 @@ public sealed class MissingDeadlineTests
     [Theory]
     [InlineData("default(CallOptions)")]
     [InlineData("new CallOptions()")]
+    [InlineData("new CallOptions { }")]
+    [InlineData("new CallOptions().WithPropagationToken(null)")]
+    [InlineData("new CallOptions().WithPropagationToken(null).WithDeadline(DateTime.MaxValue)")]
     [InlineData("new CallOptions(deadline: null)")]
     [InlineData("new CallOptions().WithDeadline(DateTime.MaxValue)")]
     public async Task EmptyCallOptionsReport(string options)
@@ -111,9 +116,10 @@ public sealed class MissingDeadlineTests
     )]
     [InlineData("new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc)", "")]
     [InlineData("new DateTime(10L, DateTimeKind.Utc)", "")]
-    [InlineData("DateTime.MinValue", "")]
-    [InlineData("default(DateTime)", "")]
     [InlineData("DateTime.UtcNow.AddSeconds(10)", "")]
+    [InlineData("DateTime.UtcNow + TimeSpan.FromSeconds(5)", "")]
+    [InlineData("new DateTime?(DateTime.UtcNow.AddMinutes(1))", "")]
+    [InlineData("DateTime.UtcNow.Add(offset)", "TimeSpan offset")]
     [InlineData("deadline", "DateTime? deadline")]
     [InlineData("new DateTime(ticks)", "long ticks")]
     [InlineData("new DateTime(2030, 2, 31)", "")]
@@ -146,6 +152,10 @@ public sealed class MissingDeadlineTests
         ""
     )]
     [InlineData("options", "CallOptions options")]
+    [InlineData(
+        "new CallOptions().WithPropagationToken(null).WithPropagationToken(token)",
+        "ContextPropagationToken token"
+    )]
     [InlineData("options.WithDeadline(DateTime.MaxValue)", "CallOptions options")]
     [InlineData("new CallOptions(deadline: deadline)", "DateTime? deadline")]
     [InlineData("new CallOptions(propagationToken: token)", "ContextPropagationToken token")]

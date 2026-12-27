@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 using System.Globalization;
 using GrpcSafety.Analyzers.Analysis;
@@ -28,20 +29,18 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
 
             var recognizer = new GrpcCallRecognizer(symbols);
             var registrations = new ClientRegistrationIndex(symbols);
-            var contracts = new ProtoContractResolver();
-            var pipeline = new CallAnalysisPipeline(
-                symbols,
-                start.Options.AdditionalFiles,
-                registrations,
-                contracts
-            );
+            var contracts = new ProtoContractResolver(start.Options.AdditionalFiles);
+            var pipeline = new CallAnalysisPipeline(symbols, contracts, registrations);
             var retryConfigurations = new RetryConfigurationAnalyzer(
                 symbols,
-                start.Options.AdditionalFiles,
                 registrations,
                 contracts
             );
             start.RegisterOperationAction(retryConfigurations.Analyze, OperationKind.Invocation);
+            start.RegisterOperationAction(
+                operation => AnalyzeDiscardedOptions(operation, symbols),
+                OperationKind.ExpressionStatement
+            );
             start.RegisterOperationAction(
                 operation =>
                 {
@@ -49,7 +48,7 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                         !recognizer.TryRecognize(
                             (IInvocationOperation)operation.Operation,
                             out var call
-                        )
+                        ) || recognizer.IsInExpressionTree(operation.Operation)
                     )
                         return;
 
@@ -86,17 +85,36 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                         );
                     }
 
-                    if (classification.DefaultPolicyMethod is { } method)
-                        operation.ReportDiagnostic(
-                            Diagnostic.Create(
-                                DiagnosticDescriptors.UndeclaredIdempotencyAtCall,
-                                location,
-                                $"{method.Service}/{method.Method}"
-                            )
-                        );
+                    if (classification.RetryIssue is { } issue)
+                        operation.ReportDiagnostic(issue.CreateDiagnostic(location));
                 },
                 OperationKind.Invocation
             );
         });
+    }
+
+    private static void AnalyzeDiscardedOptions(
+        OperationAnalysisContext context,
+        GrpcSymbols symbols
+    )
+    {
+        var expression = ((IExpressionStatementOperation)context.Operation).Operation;
+        var result = expression;
+        while (result is IConditionalAccessOperation conditional)
+            result = conditional.WhenNotNull;
+
+        if (
+            result is IInvocationOperation { TargetMethod: { IsStatic: false } method }
+            && method.Name.StartsWith("With", StringComparison.Ordinal)
+            && GrpcSymbols.Is(method.ContainingType, symbols.CallOptions)
+            && GrpcSymbols.Is(method.ReturnType, symbols.CallOptions)
+        )
+            context.ReportDiagnostic(
+                Diagnostic.Create(
+                    DiagnosticDescriptors.IgnoredCallOptions,
+                    expression.Syntax.GetLocation(),
+                    method.Name
+                )
+            );
     }
 }

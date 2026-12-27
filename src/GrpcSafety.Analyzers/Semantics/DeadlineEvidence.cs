@@ -3,8 +3,11 @@ using Microsoft.CodeAnalysis;
 
 namespace GrpcSafety.Analyzers.Semantics;
 
-internal readonly struct DeadlineEvidence(ProtectionState protection, Location? invalidKind = null)
+internal readonly struct DeadlineEvidence(
+    ProtectionState protection,
+    (DiagnosticDescriptor Rule, Location Location)? problem = null
+)
 {
     public ProtectionState Protection { get; } = protection;
-    public Location? InvalidKind { get; } = invalidKind;
+    public (DiagnosticDescriptor Rule, Location Location)? Problem { get; } = problem;
 }

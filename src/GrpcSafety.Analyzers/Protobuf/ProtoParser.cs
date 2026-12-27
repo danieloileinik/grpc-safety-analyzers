@@ -11,6 +11,7 @@ internal sealed class ProtoParser
     private readonly CancellationToken _cancellationToken;
     private readonly ImmutableArray<string> _tokens;
     private int _position;
+    private bool _supportsVisibility;
 
     private ProtoParser(ImmutableArray<string> tokens, CancellationToken cancellationToken)
     {
@@ -22,10 +23,10 @@ internal sealed class ProtoParser
 
     public static ProtoFile Parse(string source, CancellationToken cancellationToken = default)
     {
-        var tokens = ProtoLexer.Tokenize(source, cancellationToken);
-        return tokens.IsDefault
-            ? ProtoFile.Unknown
-            : new ProtoParser(tokens, cancellationToken).ReadFile();
+        var (tokens, isComplete) = ProtoLexer.Tokenize(source, cancellationToken);
+        var parser = new ProtoParser(tokens, cancellationToken);
+
+        return isComplete ? parser.ReadFile() : parser.Incomplete(null);
     }
 
     private bool Take(string value)
@@ -60,12 +61,35 @@ internal sealed class ProtoParser
         return absolute ? "." + name : name;
     }
 
+    // A known package limits the effect of an unreadable file to that package.
+    private ProtoFile Incomplete(string? package)
+    {
+        for (_position = 0; package is null && _position < _tokens.Length; _position++)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            var start = _position;
+            if (
+                (start == 0 || _tokens[start - 1] is ";" or "}")
+                && Take("package")
+                && Current != "."
+                && QualifiedName() is { } name
+                && Current == ";"
+            )
+                package = name;
+            else
+                _position = start;
+        }
+
+        return new ProtoFile(false, package, []);
+    }
+
     private ProtoFile ReadFile()
     {
         string? package = null;
+        string? csharpNamespace = null;
         var languageSeen = false;
         var services = ImmutableArray.CreateBuilder<ProtoService>();
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> names = [with(StringComparer.Ordinal)];
         while (_position < _tokens.Length)
         {
             _cancellationToken.ThrowIfCancellationRequested();
@@ -74,7 +98,7 @@ internal sealed class ProtoParser
             if (Current is "syntax" or "edition")
             {
                 if (languageSeen || !ReadLanguage())
-                    return new ProtoFile(false, package, []);
+                    return Incomplete(package);
                 languageSeen = true;
             }
             else if (Take("package"))
@@ -93,26 +117,56 @@ internal sealed class ProtoParser
             {
                 var service = ReadService();
                 if (service is null || !names.Add(service.Name))
-                    return new ProtoFile(false, package, []);
+                    return Incomplete(package);
                 services.Add(service);
             }
-            else if (Take("message") || Take("enum") || Take("extend"))
+            else if (Current is "message" or "enum" or "extend" or "local" or "export")
             {
+                if (Current is "local" or "export")
+                {
+                    if (!_supportsVisibility)
+                        return Incomplete(package);
+                    _position++;
+                    if (Current is not ("message" or "enum"))
+                        return Incomplete(package);
+                }
+
+                _position++;
                 if (QualifiedName() is null || !Take("{") || !SkipBlock())
-                    return new ProtoFile(false, package, []);
+                    return Incomplete(package);
             }
             else if (Take("option") || Take("import"))
             {
-                if (!SkipStatement())
-                    return new ProtoFile(false, package, []);
+                if (Take("csharp_namespace"))
+                {
+                    if (
+                        csharpNamespace is not null
+                        || !Take("=")
+                        || Current.Length < 2
+                        || Current[0] is not ('"' or '\'')
+                    )
+                        return Incomplete(package);
+
+                    csharpNamespace = Current.Substring(1, Current.Length - 2);
+                    _position++;
+                    if (!Take(";"))
+                        return Incomplete(package);
+                }
+                else if (!SkipStatement())
+                    return Incomplete(package);
             }
             else
             {
-                return new ProtoFile(false, package, []);
+                return Incomplete(package);
             }
         }
 
-        return new ProtoFile(true, package ?? string.Empty, services.ToImmutable());
+        return new ProtoFile(
+            true,
+            package ?? string.Empty,
+            services.ToImmutable(),
+            csharpNamespace
+        );
     }
 
     private bool ReadLanguage()
@@ -129,6 +183,7 @@ internal sealed class ProtoParser
         if (!supported)
             return false;
 
+        _supportsVisibility = edition && Current is "\"2024\"" or "'2024'";
         _position++;
         return Take(";");
     }
@@ -138,8 +193,7 @@ internal sealed class ProtoParser
         var name = Identifier();
         if (name is null || !Take("{"))
             return null;
-        var known = true;
-        var methods = ImmutableDictionary.CreateBuilder<string, ProtectionState?>(
+        var methods = ImmutableDictionary.CreateBuilder<string, ProtoMethod>(
             StringComparer.Ordinal
         );
         while (!Take("}"))
@@ -149,7 +203,7 @@ internal sealed class ProtoParser
                 continue;
             if (Take("option"))
             {
-                known = false;
+                // Service options cannot change the idempotency declared by a method.
                 if (!SkipStatement())
                     return null;
                 continue;
@@ -161,11 +215,11 @@ internal sealed class ProtoParser
             if (
                 method is null
                 || !Take("(")
-                || !MessageType()
+                || MessageType(out var clientStreaming) is not { } request
                 || !Take(")")
                 || !Take("returns")
                 || !Take("(")
-                || !MessageType()
+                || MessageType(out var serverStreaming) is not { } response
                 || !Take(")")
                 || methods.ContainsKey(method)
             )
@@ -204,16 +258,20 @@ internal sealed class ProtoParser
                 }
             }
 
-            methods.Add(method, state);
+            methods.Add(
+                method,
+                new ProtoMethod(request, response, clientStreaming, serverStreaming, state)
+            );
         }
 
-        return new ProtoService(name, known, methods.ToImmutable());
+        return new ProtoService(name, methods.ToImmutable());
     }
 
-    private bool MessageType()
+    private string? MessageType(out bool streaming)
     {
-        Take("stream");
-        return QualifiedName() is not null;
+        streaming = Take("stream");
+        var type = QualifiedName();
+        return type?.Substring(type.LastIndexOf('.') + 1);
     }
 
     private bool SkipBlock()

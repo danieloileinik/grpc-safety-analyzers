@@ -152,6 +152,58 @@ public sealed class RetryWithoutDeadlineTests
     }
 
     [Theory]
+    [InlineData("", "original.MaxRetryAttempts = 1;")]
+    [InlineData(", MaxRetryAttempts = 1", "original.MaxRetryAttempts = 3;")]
+    [InlineData("", "original.ServiceConfig = null;")]
+    [InlineData("", "var another = original; another.MaxRetryAttempts = 1;")]
+    public async Task MutationThroughAnyConfigurationAliasInvalidatesEvidence(
+        string settings,
+        string mutation
+    )
+    {
+        // Arrange
+        var test = CreateTest(
+            $$"""
+            var original = {{RetryCallSource.Options(settings: settings)}};
+            var alias = original;
+            {{mutation}}
+            var client = new Greeter.GreeterClient(GrpcChannel.ForAddress("https://localhost", alias));
+            client.SayHello(new HelloRequest());
+            """
+        );
+        test.AddGeneratedClientSource();
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Fact]
+    public async Task SingleOwnerAliasChainKeepsRetryEvidence()
+    {
+        // Arrange
+        var test = CreateTest(
+            $$"""
+            var original = {{RetryCallSource.Options()}};
+            var alias = original;
+            var client = new Greeter.GreeterClient(GrpcChannel.ForAddress("https://localhost", alias));
+            {|#0:client.SayHello(new HelloRequest())|};
+            """
+        );
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
+        );
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Theory]
     [InlineData(", MaxRetryAttempts = limit")]
     [InlineData(", MaxRetryAttempts = 0")]
     public async Task UnknownOrInvalidChannelLimitDoesNotReport(string settings)

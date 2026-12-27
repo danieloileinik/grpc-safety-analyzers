@@ -17,12 +17,10 @@ public sealed class DefaultRetryIdempotencyTests
             hedging ? RetryTestSource.Hedging : RetryTestSource.Retry
         );
         var test = CreateTest(
-            $"{{|#0:{RetryCallSource.Client(config)}.SayHello(new HelloRequest())|}};"
+            $"{{|#0:{RetryCallSource.Client("{|#1:" + config + "|}")}.SayHello(new HelloRequest())|}};"
         );
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.UndeclaredIdempotencyAtCall)
-                .WithArguments("safety.testing.Greeter/SayHello")
-                .WithLocation(0)
+            RetryTestSource.Warning(hedging: hedging).WithLocation(0).WithLocation(1)
         );
         test.ExpectedDiagnostics.Add(
             new DiagnosticResult(DiagnosticDescriptors.RetryWithoutDeadline).WithLocation(0)
@@ -70,16 +68,22 @@ public sealed class DefaultRetryIdempotencyTests
                 var requestMarshaller = Marshallers.Create<HelloRequest>(_ => new byte[0], _ => new HelloRequest());
                 var replyMarshaller = Marshallers.Create<HelloReply>(_ => new byte[0], _ => new HelloReply());
                 var method = new Method<HelloRequest, HelloReply>(MethodType.Unary, "billing.Billing", "ChargeCard", requestMarshaller, replyMarshaller);
-                var channel = GrpcChannel.ForAddress("https://localhost", {{RetryCallSource.Options()}});
+                var channel = GrpcChannel.ForAddress("https://localhost", {{RetryCallSource.Options(
+                    "{|#1:" + RetryCallSource.DefaultMethod() + "|}"
+                )}});
                 var invoker = channel.CreateCallInvoker();
                 {|#0:invoker.BlockingUnaryCall(method, null, new CallOptions(deadline: DateTime.UtcNow.AddSeconds(5)), new HelloRequest())|};
                 """
             ),
         };
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.UndeclaredIdempotencyAtCall)
-                .WithArguments("billing.Billing/ChargeCard")
+            RetryTestSource
+                .Warning(
+                    "billing.Billing/ChargeCard",
+                    "the RPC name suggests a write and idempotency is undeclared"
+                )
                 .WithLocation(0)
+                .WithLocation(1)
         );
 
         // Act

@@ -1,5 +1,5 @@
+using System;
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
@@ -13,18 +13,15 @@ namespace GrpcSafety.Analyzers.Configuration;
 
 internal sealed class RetryConfigurationAnalyzer(
     GrpcSymbols symbols,
-    ImmutableArray<AdditionalText> additionalFiles,
     ClientRegistrationIndex registrations,
-    ProtoContractResolver contracts
+    IProtoContractResolver contracts
 )
 {
     private readonly INamedTypeSymbol? _clientExtensions =
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.GrpcClientServiceExtensions"
         );
-
-    private readonly ConcurrentDictionary<Location, byte> _reported =
-        new ConcurrentDictionary<Location, byte>();
+    private readonly ConcurrentDictionary<Location, byte> _reported = new();
 
     public void Analyze(OperationAnalysisContext context)
     {
@@ -60,47 +57,74 @@ internal sealed class RetryConfigurationAnalyzer(
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             if (
-                method.Attempts is not > 1
-                || !HasPotentiallyUnsafeMethod(method, configuration, context.CancellationToken)
+                method.EffectiveAttempts(configuration.MaxRetryAttempts) is not int attempts
+                || attempts <= 1
             )
                 continue;
-            if (_reported.TryAdd(method.Location, 0))
-                context.ReportDiagnostic(
-                    Diagnostic.Create(DiagnosticDescriptors.UndeclaredIdempotency, method.Location)
-                );
+
+            var options = GrpcSafetyOptions.Read(
+                context.Options.AnalyzerConfigOptionsProvider,
+                method.Location.SourceTree ?? invocation.Syntax.SyntaxTree
+            );
+            var issue = FindIssue(
+                method,
+                configuration,
+                attempts,
+                options.RequireExplicitIdempotency,
+                context.CancellationToken
+            );
+            if (issue is { } warning && _reported.TryAdd(method.Location, 0))
+                context.ReportDiagnostic(warning.CreateDiagnostic());
         }
     }
 
-    private bool HasPotentiallyUnsafeMethod(
-        MethodRetryConfiguration method,
+    private RetryIssue? FindIssue(
+        MethodRetryConfiguration policy,
         ChannelRetryConfiguration channel,
+        int attempts,
+        bool requireExplicit,
         CancellationToken cancellationToken
     )
     {
-        foreach (var name in method.Names)
+        foreach (var name in policy.Names)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (name.Service is null)
-                continue; // The set of methods on a default channel is unknown.
+                continue; // Default policies are checked at the call site.
             if (name.Method is { } rpc)
             {
                 var identity = new ProtoMethodIdentity(name.Service, rpc);
-                if (
-                    contracts.ResolveIdempotency(identity, additionalFiles, cancellationToken)
-                    is not ProtectionState.Protected
-                )
-                    return true;
+                var (_, reason) = contracts.ResolveIdempotency(
+                    identity,
+                    requireExplicit,
+                    cancellationToken
+                );
+                if (reason is not null)
+                    return new RetryIssue(identity, reason, policy, attempts);
                 continue;
             }
 
-            var service = contracts.FindService(name.Service, additionalFiles, cancellationToken);
+            var service = contracts.FindService(name.Service, cancellationToken);
             if (service is null)
-                return true;
-            foreach (var candidate in service.Methods)
+                return new RetryIssue(
+                    new ProtoMethodIdentity(name.Service, "*"),
+                    "the service contract is unavailable or ambiguous",
+                    policy,
+                    attempts
+                );
+
+            // Pick a stable example for a service-wide diagnostic, excluding exact overrides.
+            foreach (
+                var candidate in service.Methods.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            )
             {
-                if (
-                    RpcIdempotencyClassifier.Classify(candidate.Key, candidate.Value)
-                    is ProtectionState.Protected
-                )
+                cancellationToken.ThrowIfCancellationRequested();
+                var (_, reason) = RpcIdempotencyClassifier.Classify(
+                    candidate.Key,
+                    candidate.Value.Idempotency,
+                    requireExplicit
+                );
+                if (reason is null)
                     continue;
                 var overridden = channel.Methods.Any(other =>
                     other.Names.Any(pattern =>
@@ -108,10 +132,15 @@ internal sealed class RetryConfigurationAnalyzer(
                     )
                 );
                 if (!overridden)
-                    return true;
+                    return new RetryIssue(
+                        new ProtoMethodIdentity(name.Service, candidate.Key),
+                        reason,
+                        policy,
+                        attempts
+                    );
             }
         }
 
-        return false;
+        return null;
     }
 }

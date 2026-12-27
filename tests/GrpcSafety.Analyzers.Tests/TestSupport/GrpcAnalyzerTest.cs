@@ -20,47 +20,55 @@ internal sealed class GrpcAnalyzerTest : CSharpAnalyzerTest<GrpcSafetyAnalyzer, 
     public GrpcAnalyzerTest()
     {
         ReferenceAssemblies = new ReferenceAssemblies(
-            "net10.0",
-            new PackageIdentity("Microsoft.NETCore.App.Ref", "10.0.0"),
-            Path.Combine("ref", "net10.0"));
+            "net11.0",
+            new PackageIdentity("Microsoft.NETCore.App.Ref", "11.0.1"),
+            Path.Combine("ref", "net11.0")
+        );
 
-        TestState.AdditionalReferences.AddRange(
-        [
+        TestState.AdditionalReferences.AddRange([
             MetadataReference.CreateFromFile(typeof(ClientBase).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(GrpcChannel).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(IMessage).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(Greeter).Assembly.Location)
+            MetadataReference.CreateFromFile(typeof(Greeter).Assembly.Location),
         ]);
     }
 
     public void AddClientFactoryReferences()
     {
-        TestState.AdditionalReferences.AddRange(
-        [
+        TestState.AdditionalReferences.AddRange([
             MetadataReference.CreateFromFile(typeof(GrpcClientFactory).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(GrpcContextPropagationOptions).Assembly.Location),
+            MetadataReference.CreateFromFile(
+                typeof(GrpcContextPropagationOptions).Assembly.Location
+            ),
             MetadataReference.CreateFromFile(typeof(IServiceCollection).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(IHttpClientBuilder).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(ILoggerFactory).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(IOptions<>).Assembly.Location)
+            MetadataReference.CreateFromFile(typeof(IOptions<>).Assembly.Location),
         ]);
     }
 
     public void AddGeneratedClientSource()
     {
         TestState.Sources.Add(
-            ("GreeterGrpc.g.cs", File.ReadAllText(
-                Path.Combine(AppContext.BaseDirectory, "GreeterGrpc.fixture.cs"))));
+            (
+                "GreeterGrpc.g.cs",
+                File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "GreeterGrpc.fixture.cs"))
+            )
+        );
     }
 
     public void Configure(string configuration)
     {
         TestState.AnalyzerConfigFiles.Add(
-            ("/.editorconfig", $$"""
-                                 root = true
+            (
+                "/.editorconfig",
+                $$"""
+                root = true
 
-                                 [*.cs]
-                                 {{configuration}}
-                                 """));
+                [*.cs]
+                {{configuration}}
+                """
+            )
+        );
     }
 }

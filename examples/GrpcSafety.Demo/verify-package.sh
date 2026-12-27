@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export DOTNET_CLI_UI_LANGUAGE=en
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 scratch="$(mktemp -d)"
@@ -14,7 +15,11 @@ dotnet restore "$demo" --packages "$scratch/packages" \
   --source "$scratch/feed" --source https://api.nuget.org/v3/index.json \
   -p:ArtifactsPath="$scratch/build" -p:AnalyzerPackageVersion="$version"
 
-test -f "$scratch/packages/grpcsafety.analyzers/$version/analyzers/dotnet/cs/GrpcSafety.Analyzers.CodeFixes.dll"
+installed="$scratch/packages/grpcsafety.analyzers/$version"
+cmp "$scratch/feed/GrpcSafety.Analyzers.$version.nupkg" "$installed/grpcsafety.analyzers.$version.nupkg"
+cmp README.md "$installed/README.md"
+test -s "$installed/analyzers/dotnet/cs/GrpcSafety.Analyzers.dll"
+test -s "$installed/analyzers/dotnet/cs/GrpcSafety.Analyzers.CodeFixes.dll"
 
 build_demo() {
   dotnet build "$demo" --configuration Release --nologo --no-restore \
@@ -22,7 +27,7 @@ build_demo() {
 }
 
 build_demo | tee "$scratch/warnings.log"
-for rule in GRPC001 GRPC002 GRPC003 GRPC004 GRPC005 GRPC006; do
+for rule in GRPC001 GRPC002 GRPC003 GRPC004 GRPC005 GRPC006 GRPC007 GRPC008; do
   if ! awk -v rule="$rule" 'index($0, "warning " rule ":") { found = 1 } END { exit !found }' "$scratch/warnings.log"; then
     printf 'Missing expected diagnostic %s\n' "$rule" >&2
     exit 1
@@ -30,7 +35,7 @@ for rule in GRPC001 GRPC002 GRPC003 GRPC004 GRPC005 GRPC006; do
 done
 
 build_demo -p:ShowFixedExamples=true | tee "$scratch/fixed.log"
-if awk '/warning GRPC00[1-6]:/ { found = 1 } END { exit !found }' "$scratch/fixed.log"; then
+if awk '/warning GRPC[0-9][0-9][0-9]:/ { found = 1 } END { exit !found }' "$scratch/fixed.log"; then
   printf 'The corrected examples emitted a gRPC safety diagnostic\n' >&2
   exit 1
 fi

@@ -15,19 +15,24 @@ public sealed class MissingDeadlinePropagationTests
     [InlineData(", options: default(CallOptions)")]
     [InlineData(", options: new CallOptions()")]
     [InlineData(", options: new CallOptions(deadline: DateTime.MaxValue)")]
-    [InlineData(", options: new CallOptions(deadline: context.Deadline).WithDeadline(DateTime.MaxValue)")]
     [InlineData(
-        ", options: new CallOptions(deadline: context.Deadline).WithHeaders(new Metadata()).WithDeadline(DateTime.MaxValue)")]
+        ", options: new CallOptions(deadline: context.Deadline).WithDeadline(DateTime.MaxValue)"
+    )]
+    [InlineData(
+        ", options: new CallOptions(deadline: context.Deadline).WithHeaders(new Metadata()).WithDeadline(DateTime.MaxValue)"
+    )]
     public async Task HandlerWithoutDeadlineReportsOnlyGrpc002(string arguments)
     {
         // Arrange
         var test = new GrpcAnalyzerTest
         {
             TestCode = GrpcHandlerSource.Wrap(
-                $"{{|#0:{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(){arguments})|}};")
+                $"{{|#0:{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(){arguments})|}};"
+            ),
         };
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0));
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -46,9 +51,13 @@ public sealed class MissingDeadlinePropagationTests
     {
         // Arrange
         var call = $"{{|#0:{GrpcTestSource.DirectClient}.SayHello(new HelloRequest())|}}";
-        var test = new GrpcAnalyzerTest { TestCode = GrpcHandlerSource.Wrap(body.Replace("CALL", call)) };
+        var test = new GrpcAnalyzerTest
+        {
+            TestCode = GrpcHandlerSource.Wrap(body.Replace("CALL", call)),
+        };
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0));
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -59,11 +68,14 @@ public sealed class MissingDeadlinePropagationTests
 
     [Theory]
     [InlineData(
-        "public override Task ListHello(HelloRequest request, IServerStreamWriter<HelloReply> responseStream, ServerCallContext context)")]
+        "public override Task ListHello(HelloRequest request, IServerStreamWriter<HelloReply> responseStream, ServerCallContext context)"
+    )]
     [InlineData(
-        "public override Task<HelloReply> UploadHello(IAsyncStreamReader<HelloRequest> requestStream, ServerCallContext context)")]
+        "public override Task<HelloReply> UploadHello(IAsyncStreamReader<HelloRequest> requestStream, ServerCallContext context)"
+    )]
     [InlineData(
-        "public override Task StreamHello(IAsyncStreamReader<HelloRequest> requestStream, IServerStreamWriter<HelloReply> responseStream, ServerCallContext context)")]
+        "public override Task StreamHello(IAsyncStreamReader<HelloRequest> requestStream, IServerStreamWriter<HelloReply> responseStream, ServerCallContext context)"
+    )]
     public async Task StreamingHandlersAreRecognized(string signature)
     {
         // Arrange
@@ -71,10 +83,12 @@ public sealed class MissingDeadlinePropagationTests
         {
             TestCode = GrpcHandlerSource.Wrap(
                 $"{{|#0:{GrpcTestSource.DirectClient}.SayHello(new HelloRequest())|}};",
-                signature: signature)
+                signature: signature
+            ),
         };
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0));
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -94,10 +108,12 @@ public sealed class MissingDeadlinePropagationTests
                 Method<HelloRequest, HelloReply> method = null;
                 {|#0:GrpcChannel.ForAddress("https://localhost").CreateCallInvoker()
                     .BlockingUnaryCall(method, null, new CallOptions(), new HelloRequest())|};
-                """)
+                """
+            ),
         };
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0));
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -115,13 +131,16 @@ public sealed class MissingDeadlinePropagationTests
             TestCode = GrpcHandlerSource.Wrap(
                 "Forward(context);",
                 $$"""
-                  private static void Forward(ServerCallContext context)
-                  {
-                      {|#0:{{GrpcTestSource.DirectClient}}.SayHello(new HelloRequest())|};
-                  }
-                  """)
+                private static void Forward(ServerCallContext context)
+                {
+                    {|#0:{{GrpcTestSource.DirectClient}}.SayHello(new HelloRequest())|};
+                }
+                """
+            ),
         };
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -139,13 +158,16 @@ public sealed class MissingDeadlinePropagationTests
         // Arrange
         var test = new GrpcAnalyzerTest
         {
-            TestCode = GrpcHandlerSource.Wrap(body, constructor: "(Greeter.GreeterClient client)")
+            TestCode = GrpcHandlerSource.Wrap(body, constructor: "(Greeter.GreeterClient client)"),
         };
         if (strict)
         {
             test.Configure("grpc_safety.strict = true");
             test.ExpectedDiagnostics.Add(
-                new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0));
+                new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(
+                    0
+                )
+            );
         }
 
         // Act
@@ -157,13 +179,16 @@ public sealed class MissingDeadlinePropagationTests
 
     [Theory]
     [InlineData(
-        "new Greeter.GreeterClient(GrpcChannel.ForAddress(\"https://localhost\", new GrpcChannelOptions { MaxRetryAttempts = DateTime.UtcNow.Day }))")]
+        "new Greeter.GreeterClient(GrpcChannel.ForAddress(\"https://localhost\", new GrpcChannelOptions { MaxRetryAttempts = DateTime.UtcNow.Day }))"
+    )]
     [InlineData("new Greeter.GreeterClient((CallInvoker)null)")]
     public async Task OpaqueConfigurationDoesNotReportEvenInStrictMode(string client)
     {
         // Arrange
         var test = new GrpcAnalyzerTest
-            { TestCode = GrpcHandlerSource.Wrap($"{client}.SayHello(new HelloRequest());") };
+        {
+            TestCode = GrpcHandlerSource.Wrap($"{client}.SayHello(new HelloRequest());"),
+        };
         test.Configure("grpc_safety.strict = true");
 
         // Act
@@ -179,7 +204,9 @@ public sealed class MissingDeadlinePropagationTests
         // Arrange
         var test = new GrpcAnalyzerTest
         {
-            TestCode = GrpcHandlerSource.Wrap($"{GrpcTestSource.DirectClient}.SayHello(new HelloRequest());")
+            TestCode = GrpcHandlerSource.Wrap(
+                $"{GrpcTestSource.DirectClient}.SayHello(new HelloRequest());"
+            ),
         };
         test.Configure("dotnet_diagnostic.GRPC002.severity = none");
 
@@ -198,22 +225,27 @@ public sealed class MissingDeadlinePropagationTests
         {
             TestCode = GrpcHandlerSource
                 .Wrap($"{{|#0:{GrpcTestSource.DirectClient}.SayHello(new HelloRequest())|}};")
-                .Replace(": Greeter.GreeterBase", ": IntermediateService")
+                .Replace(": Greeter.GreeterBase", ": IntermediateService"),
         };
         test.TestState.Sources.Add(
-            ("IntermediateService.cs", """
-                                       using System.Threading.Tasks;
-                                       using Grpc.Core;
-                                       using GrpcSafety.Analyzers.Tests.Fixtures;
+            (
+                "IntermediateService.cs",
+                """
+                using System.Threading.Tasks;
+                using Grpc.Core;
+                using GrpcSafety.Analyzers.Tests.Fixtures;
 
-                                       public abstract class IntermediateService : Greeter.GreeterBase
-                                       {
-                                           public override Task<HelloReply> SayHello(HelloRequest request, ServerCallContext context)
-                                               => base.SayHello(request, context);
-                                       }
-                                       """));
+                public abstract class IntermediateService : Greeter.GreeterBase
+                {
+                    public override Task<HelloReply> SayHello(HelloRequest request, ServerCallContext context)
+                        => base.SayHello(request, context);
+                }
+                """
+            )
+        );
         test.ExpectedDiagnostics.Add(
-            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0));
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();
@@ -230,20 +262,26 @@ public sealed class MissingDeadlinePropagationTests
         {
             TestCode = GrpcHandlerSource
                 .Wrap($"{{|#0:{GrpcTestSource.DirectClient}.SayHello(new HelloRequest())|}};")
-                .Replace(": Greeter.GreeterBase", ": PretendBase")
+                .Replace(": Greeter.GreeterBase", ": PretendBase"),
         };
         test.TestState.Sources.Add(
-            ("PretendBase.cs", """
-                               using System.Threading.Tasks;
-                               using Grpc.Core;
-                               using GrpcSafety.Analyzers.Tests.Fixtures;
+            (
+                "PretendBase.cs",
+                """
+                using System.Threading.Tasks;
+                using Grpc.Core;
+                using GrpcSafety.Analyzers.Tests.Fixtures;
 
-                               public abstract class PretendBase
-                               {
-                                   public abstract Task<HelloReply> SayHello(HelloRequest request, ServerCallContext context);
-                               }
-                               """));
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0));
+                public abstract class PretendBase
+                {
+                    public abstract Task<HelloReply> SayHello(HelloRequest request, ServerCallContext context);
+                }
+                """
+            )
+        );
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
 
         // Act
         var verification = test.RunAsync();

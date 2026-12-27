@@ -9,6 +9,17 @@ public sealed class InvalidDeadlineKindTests
 {
     [Theory]
     [InlineData("DateTime.Now")]
+    [InlineData("DateTime.UtcNow.ToLocalTime()")]
+    [InlineData("DateTimeOffset.UtcNow.AddSeconds(5).DateTime")]
+    [InlineData("DateTimeOffset.Now.LocalDateTime")]
+    [InlineData("DateTime.Now + TimeSpan.FromSeconds(5)")]
+    [InlineData("DateTime.Now.Add(TimeSpan.FromSeconds(5))")]
+    [InlineData("DateTime.Now.Subtract(TimeSpan.FromSeconds(1))")]
+    [InlineData("DateTime.Now - TimeSpan.FromMinutes(1)")]
+    [InlineData("DateTime.Now.AddSeconds(3f)")]
+    [InlineData("DateTimeOffset.Now.DateTime")]
+    [InlineData("DateTimeOffset.UtcNow.DateTime")]
+    [InlineData("new DateTime?(DateTime.Now)")]
     [InlineData("DateTime.Now.AddSeconds(5)")]
     [InlineData("DateTime.Today.AddDays(1)")]
     [InlineData("new DateTime(2030, 1, 1)")]
@@ -110,12 +121,15 @@ public sealed class InvalidDeadlineKindTests
             TestCode = GrpcTestSource.Wrap(
                 $$"""
                 {|#0:{{GrpcTestSource.DirectClient}}.SayHello(new HelloRequest(), deadline: new DateTime(3155378975999999999L, DateTimeKind.Local))|};
-                {{GrpcTestSource.DirectClient}}.SayHello(new HelloRequest(), deadline: new DateTime(0L, DateTimeKind.Local));
+                {{GrpcTestSource.DirectClient}}.SayHello(new HelloRequest(), deadline: {|#1:new DateTime(0L, DateTimeKind.Local)|});
                 """
             ),
         };
         test.ExpectedDiagnostics.Add(
             new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+        );
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.ExpiredDeadline).WithLocation(1)
         );
 
         // Act
@@ -125,17 +139,48 @@ public sealed class InvalidDeadlineKindTests
         await verification;
     }
 
-    [Fact]
-    public async Task OpaqueOffsetOnLocalClockCanProduceASpecialValue()
+    [Theory]
+    [InlineData("DateTime.Now.Add(timeout)")]
+    [InlineData("DateTime.Now + timeout")]
+    [InlineData("DateTime.Now - timeout")]
+    [InlineData("DateTime.Now.AddSeconds(seconds)")]
+    [InlineData("DateTime.Today.AddDays(1).Add(timeout)")]
+    [InlineData("DateTimeOffset.UtcNow.Add(timeout).DateTime")]
+    public async Task RuntimeOffsetDoesNotHideTheLocalClock(string deadline)
     {
         // Arrange
         var test = new GrpcAnalyzerTest
         {
             TestCode = GrpcTestSource.Wrap(
-                $$"""
-                var now = DateTime.Now;
-                {{GrpcTestSource.DirectClient}}.SayHello(new HelloRequest(), deadline: now.AddTicks(DateTime.MinValue.Ticks - now.Ticks));
-                """
+                $$"""client.SayHello(new HelloRequest(), deadline: {|#0:{{deadline}}|});""",
+                "Greeter.GreeterClient client, TimeSpan timeout, int seconds"
+            ),
+        };
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.InvalidDeadlineKind).WithLocation(0)
+        );
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Theory]
+    [InlineData("DateTime.UtcNow.Add(timeout)")]
+    [InlineData("DateTime.UtcNow - timeout")]
+    [InlineData("DateTime.MinValue.Add(timeout)")]
+    [InlineData("DateTime.Now.Add(timeout).ToUniversalTime()")]
+    [InlineData("DateTimeOffset.Now.Add(timeout).UtcDateTime")]
+    public async Task RuntimeOffsetOnAnAcceptedValueDoesNotReport(string deadline)
+    {
+        // Arrange
+        var test = new GrpcAnalyzerTest
+        {
+            TestCode = GrpcTestSource.Wrap(
+                $"client.SayHello(new HelloRequest(), deadline: {deadline});",
+                "Greeter.GreeterClient client, TimeSpan timeout"
             ),
         };
 

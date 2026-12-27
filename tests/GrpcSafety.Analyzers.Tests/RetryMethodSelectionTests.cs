@@ -8,22 +8,42 @@ namespace GrpcSafety.Analyzers.Tests;
 
 public sealed class RetryMethodSelectionTests
 {
-    private const string ExactName = "new MethodName { Service = \"safety.testing.Greeter\", Method = \"SayHello\" }";
+    private const string ExactName =
+        "new MethodName { Service = \"safety.testing.Greeter\", Method = \"SayHello\" }";
     private const string ServiceName = "new MethodName { Service = \"safety.testing.Greeter\" }";
 
     [Theory]
-    [InlineData(ExactName, true)]
-    [InlineData(ServiceName, true)]
-    [InlineData("new MethodName { Service = \"other.Greeter\", Method = \"SayHello\" }", false)]
-    [InlineData("new MethodName { Service = \"safety.testing.Greeter\", Method = \"ReadHello\" }", false)]
-    [InlineData("new MethodName { Service = \"safety.testing.OtherGreeter\" }", false)]
-    public async Task SourceGeneratedClientUsesActualWireIdentity(string name, bool retry)
+    [InlineData(ExactName, true, "safety.testing.Greeter/SayHello")]
+    [InlineData(ServiceName, true, "safety.testing.Greeter/*")]
+    [InlineData(
+        "new MethodName { Service = \"other.Greeter\", Method = \"SayHello\" }",
+        false,
+        "other.Greeter/SayHello"
+    )]
+    [InlineData(
+        "new MethodName { Service = \"safety.testing.Greeter\", Method = \"ReadHello\" }",
+        false,
+        "safety.testing.Greeter/ReadHello"
+    )]
+    [InlineData(
+        "new MethodName { Service = \"safety.testing.OtherGreeter\" }",
+        false,
+        "safety.testing.OtherGreeter/*"
+    )]
+    public async Task SourceGeneratedClientUsesActualWireIdentity(
+        string name,
+        bool retry,
+        string selector
+    )
     {
         // Arrange
         string method = "{|#1:" + RetryTestSource.Method(name: name) + "|}";
         var test = CreateTest(method);
         AddExpectedCall(test, retry);
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.UndeclaredIdempotency).WithLocation(1));
+        var expected = selector.EndsWith("/*", System.StringComparison.Ordinal)
+            ? RetryTestSource.Warning(selector, "the service contract is unavailable or ambiguous")
+            : RetryTestSource.Warning(selector);
+        test.ExpectedDiagnostics.Add(expected.WithLocation(1));
 
         // Act
         var verification = test.RunAsync();
@@ -42,10 +62,12 @@ public sealed class RetryMethodSelectionTests
         // Arrange
         string client = RetryCallSource.Client("{|#1:" + RetryTestSource.Method() + "|}");
         var test = new GrpcAnalyzerTest
-            { TestCode = RetryCallSource.Wrap("{|#0:" + client + "." + invocation + "|};") };
+        {
+            TestCode = RetryCallSource.Wrap("{|#0:" + client + "." + invocation + "|};"),
+        };
         test.AddGeneratedClientSource();
         AddExpectedCall(test, true);
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.UndeclaredIdempotency).WithLocation(1));
+        test.ExpectedDiagnostics.Add(RetryTestSource.Warning().WithLocation(1));
 
         // Act
         var verification = test.RunAsync();
@@ -66,9 +88,16 @@ public sealed class RetryMethodSelectionTests
             : "new MethodConfig { Names = { " + ExactName + " } }";
         var test = CreateTest(RetryCallSource.DefaultMethod() + ", " + broad + ", " + exact);
         AddExpectedCall(test, exactRetry);
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.UndeclaredIdempotency).WithLocation(1));
+        test.ExpectedDiagnostics.Add(
+            RetryTestSource
+                .Warning(
+                    "safety.testing.Greeter/*",
+                    "the service contract is unavailable or ambiguous"
+                )
+                .WithLocation(1)
+        );
         if (exactRetry)
-            test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.UndeclaredIdempotency).WithLocation(2));
+            test.ExpectedDiagnostics.Add(RetryTestSource.Warning().WithLocation(2));
 
         // Act
         var verification = test.RunAsync();
@@ -97,8 +126,10 @@ public sealed class RetryMethodSelectionTests
     {
         // Arrange
         var test = CreateTest(
-            RetryCallSource.DefaultMethod() + ", "
-                                            + RetryTestSource.Method("new RetryPolicy { MaxAttempts = 3 }"));
+            RetryCallSource.DefaultMethod()
+                + ", "
+                + RetryTestSource.Method("new RetryPolicy { MaxAttempts = 3 }")
+        );
         AddExpectedCall(test, false);
 
         // Act
@@ -113,8 +144,12 @@ public sealed class RetryMethodSelectionTests
     {
         // Arrange
         var test = CreateTest(
-            RetryCallSource.DefaultMethod() + ", new MethodConfig { Names = { " + ExactName + " } }",
-            false);
+            RetryCallSource.DefaultMethod()
+                + ", new MethodConfig { Names = { "
+                + ExactName
+                + " } }",
+            false
+        );
         AddExpectedCall(test, false);
         test.Configure("grpc_safety.strict = true");
 
@@ -146,7 +181,7 @@ public sealed class RetryMethodSelectionTests
         var test = CreateTest("{|#1:" + RetryTestSource.Method() + "|}");
         test.TestState.AdditionalFiles.Add(("contract.proto", RetryTestSource.Proto));
         AddExpectedCall(test, true);
-        test.ExpectedDiagnostics.Add(new DiagnosticResult(DiagnosticDescriptors.UndeclaredIdempotency).WithLocation(1));
+        test.ExpectedDiagnostics.Add(RetryTestSource.Warning().WithLocation(1));
 
         // Act
         var verification = test.RunAsync();
@@ -160,9 +195,11 @@ public sealed class RetryMethodSelectionTests
         var test = new GrpcAnalyzerTest
         {
             TestCode = RetryCallSource.Wrap(
-                "{|#0:" + RetryCallSource.Client(methods) + ".SayHello(new HelloRequest())|};")
+                "{|#0:" + RetryCallSource.Client(methods) + ".SayHello(new HelloRequest())|};"
+            ),
         };
-        if (source) test.AddGeneratedClientSource();
+        if (source)
+            test.AddGeneratedClientSource();
         return test;
     }
 
@@ -171,6 +208,8 @@ public sealed class RetryMethodSelectionTests
         test.ExpectedDiagnostics.Add(
             new DiagnosticResult(
                 retry ? DiagnosticIds.RetryWithoutDeadline : DiagnosticIds.MissingDeadline,
-                DiagnosticSeverity.Warning).WithLocation(0));
+                DiagnosticSeverity.Warning
+            ).WithLocation(0)
+        );
     }
 }

@@ -1,4 +1,3 @@
-using GrpcSafety.Analyzers.Protobuf;
 using Microsoft.CodeAnalysis;
 
 namespace GrpcSafety.Analyzers.Analysis;
@@ -10,7 +9,7 @@ internal readonly struct CallSafetyClassification(
     DiagnosticDescriptor? diagnostic,
     Location? diagnosticLocation,
     int? parentContextPosition,
-    ProtoMethodIdentity? defaultPolicyMethod
+    RetryIssue? retryIssue
 )
 {
     public ProtectionState Deadline { get; } = deadline;
@@ -19,5 +18,5 @@ internal readonly struct CallSafetyClassification(
     public DiagnosticDescriptor? Diagnostic { get; } = diagnostic;
     public Location? DiagnosticLocation { get; } = diagnosticLocation;
     public int? ParentContextPosition { get; } = parentContextPosition;
-    public ProtoMethodIdentity? DefaultPolicyMethod { get; } = defaultPolicyMethod;
+    public RetryIssue? RetryIssue { get; } = retryIssue;
 }

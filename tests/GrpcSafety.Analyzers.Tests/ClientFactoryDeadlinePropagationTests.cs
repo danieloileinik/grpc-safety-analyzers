@@ -251,6 +251,79 @@ public sealed class ClientFactoryDeadlinePropagationTests
         await verification;
     }
 
+    [Theory]
+    [InlineData("client = other;", false)]
+    [InlineData("_ = other;", true)]
+    public async Task CapturedClientChecksAllPartsOfTheType(string write, bool warning)
+    {
+        // Arrange
+        var call = warning ? "{|#0:client.SayHello(request)|};" : "client.SayHello(request);";
+        var test = new GrpcAnalyzerTest
+        {
+            TestCode = GrpcHandlerSource
+                .Wrap(call, constructor: "(Greeter.GreeterClient client)")
+                .Replace("sealed class", "sealed partial class"),
+        };
+        test.AddClientFactoryReferences();
+        AddRegistration(test, "services.AddGrpcClient<Greeter.GreeterClient>();");
+        test.TestState.Sources.Add(
+            (
+                "Other.cs",
+                $$"""
+                using GrpcSafety.Analyzers.Tests.Fixtures;
+
+                public sealed partial class ForwardingService
+                {
+                    public void Change(Greeter.GreeterClient other) { {{write}} }
+                }
+                """
+            )
+        );
+        if (warning)
+            test.ExpectedDiagnostics.Add(
+                new DiagnosticResult(DiagnosticDescriptors.MissingDeadlinePropagation).WithLocation(
+                    0
+                )
+            );
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Theory]
+    [InlineData("_client = CLIENT;")]
+    [InlineData("(_client, _) = (CLIENT, 0);")]
+    public async Task AConstructorCanReplaceAReadonlyFieldInitializer(string replacement)
+    {
+        // Arrange
+        var test = new GrpcAnalyzerTest
+        {
+            TestCode = GrpcHandlerSource.Wrap(
+                "_client.SayHello(request);",
+                $$"""
+                private readonly Greeter.GreeterClient _client = client;
+
+                public ForwardingService(Greeter.GreeterClient client, int mode) : this(client)
+                {
+                    {{replacement.Replace("CLIENT", GrpcTestSource.DirectClient)}}
+                }
+                """,
+                constructor: "(Greeter.GreeterClient client)"
+            ),
+        };
+        test.AddClientFactoryReferences();
+        AddRegistration(test, "services.AddGrpcClient<Greeter.GreeterClient>();");
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
     private static GrpcAnalyzerTest CreateTest(
         string registration,
         string body = "_client.SayHello(new HelloRequest());"

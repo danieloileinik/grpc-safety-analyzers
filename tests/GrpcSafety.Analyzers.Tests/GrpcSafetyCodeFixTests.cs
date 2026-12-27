@@ -127,6 +127,106 @@ public sealed class GrpcSafetyCodeFixTests
         Assert.Empty(fixes);
     }
 
+    [Theory]
+    [InlineData(
+        "static void Send(HelloRequest r) => CLIENT.SayHello(r); Send(request);",
+        DiagnosticIds.MissingDeadlinePropagation
+    )]
+    [InlineData(
+        "Action<HelloRequest> send = static r => CLIENT.SayHello(r); send(request);",
+        DiagnosticIds.MissingDeadlinePropagation
+    )]
+    [InlineData(
+        "static void Send(HelloRequest r) { Action act = () => CLIENT.SayHello(r); act(); } Send(request);",
+        DiagnosticIds.MissingDeadlinePropagation
+    )]
+    [InlineData(
+        "Action<HelloRequest> send = static r => CLIENT.SayHello(r, deadline: DateTime.UtcNow.AddMinutes(1)); send(request);",
+        DiagnosticIds.MissingCancellationPropagation
+    )]
+    [InlineData(
+        "CLIENT.SayHello(request, deadline: DateTime.Now);",
+        DiagnosticIds.InvalidDeadlineKind
+    )]
+    [InlineData(
+        "CLIENT.SayHello(request, deadline: DateTime.Now.AddSeconds(-1));",
+        DiagnosticIds.InvalidDeadlineKind
+    )]
+    public async Task UnsafeReplacementIsNotOffered(string body, string id)
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var document = await CreateDocumentAsync(
+            workspace,
+            GrpcHandlerSource.Wrap(body.Replace("CLIENT", GrpcTestSource.DirectClient))
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+        var fixes = new List<CodeAction>();
+
+        // Act
+        await new GrpcSafetyCodeFixProvider().RegisterCodeFixesAsync(
+            new CodeFixContext(
+                document,
+                diagnostic,
+                (action, _) => fixes.Add(action),
+                CancellationToken.None
+            )
+        );
+
+        // Assert
+        Assert.Equal(id, diagnostic.Id);
+        Assert.Empty(fixes);
+    }
+
+    [Theory]
+    [InlineData("var options = new CallOptions();", "options", true)]
+    [InlineData("var @event = new CallOptions();", "@event", true)]
+    [InlineData("foreach (var item in new CallOptions[1])", "item", false)]
+    [InlineData("", "new CallOptions()", false)]
+    [InlineData("", "parameter", false)]
+    public async Task IgnoredOptionsFixRequiresAWritableLocal(
+        string setup,
+        string receiver,
+        bool fixable
+    )
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var call = receiver + ".WithHeaders(new Metadata()).WithWaitForReady()";
+        var document = await CreateDocumentAsync(
+            workspace,
+            GrpcTestSource.Wrap($"{setup} {call};", "CallOptions parameter")
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+        var fixes = new List<CodeAction>();
+
+        // Act
+        await new GrpcSafetyCodeFixProvider().RegisterCodeFixesAsync(
+            new CodeFixContext(
+                document,
+                diagnostic,
+                (action, _) => fixes.Add(action),
+                CancellationToken.None
+            )
+        );
+
+        // Assert
+        Assert.Equal(DiagnosticIds.IgnoredCallOptions, diagnostic.Id);
+        if (!fixable)
+        {
+            Assert.Empty(fixes);
+            return;
+        }
+
+        var actions = await Assert.Single(fixes).GetOperationsAsync(CancellationToken.None);
+        var updated = Assert
+            .Single(actions.OfType<ApplyChangesOperation>())
+            .ChangedSolution.GetDocument(document.Id);
+        Assert.NotNull(updated);
+        Assert.Contains($"{receiver} = {call};", (await updated.GetTextAsync()).ToString());
+        Assert.Empty(await AnalyzeAsync(updated));
+    }
+
     private static async Task<Document> CreateDocumentAsync(AdhocWorkspace workspace, string source)
     {
         var test = new GrpcAnalyzerTest();

@@ -46,7 +46,10 @@ public sealed class ProtoParserTests
 
         // Assert
         Assert.True(file.IsComplete);
-        Assert.Equal((ProtectionState?)expected, Assert.Single(file.Services).Methods["M"]);
+        Assert.Equal(
+            (ProtectionState?)expected,
+            Assert.Single(file.Services).Methods["M"].Idempotency
+        );
     }
 
     [Theory]
@@ -82,13 +85,24 @@ public sealed class ProtoParserTests
         // Assert
         Assert.True(file.IsComplete);
         Assert.Equal("example.testing", file.Package);
-        Assert.Equal(ProtectionState.Protected, Assert.Single(file.Services).Methods["M"]);
+        Assert.Equal("Other.Namespace", file.CSharpNamespace);
+        var rpc = Assert.Single(file.Services).Methods["M"];
+        Assert.Equal("Request", rpc.Request);
+        Assert.Equal("Reply", rpc.Response);
+        Assert.Equal(requestStream.Length > 0, rpc.ClientStreaming);
+        Assert.Equal(responseStream.Length > 0, rpc.ServerStreaming);
+        Assert.Equal(ProtectionState.Protected, rpc.Idempotency);
     }
 
     [Theory]
     [InlineData("syntax = \"proto4\";")]
     [InlineData("edition = \"2099\";")]
     [InlineData("package p; package p;")]
+    [InlineData("option csharp_namespace = Foo;")]
+    [InlineData("option csharp_namespace = 'A'; option csharp_namespace = 'B';")]
+    [InlineData("syntax = \"proto3\"; export message X {}")]
+    [InlineData("edition = \"2023\"; local message X {}")]
+    [InlineData("edition = \"2024\"; export extend X {}")]
     [InlineData("package .p;")]
     [InlineData("package p")]
     [InlineData("/* unclosed")]
@@ -114,18 +128,45 @@ public sealed class ProtoParserTests
         Assert.False(file.IsComplete);
     }
 
-    [Fact]
-    public void UnsupportedServiceOptionIsUnknown()
+    [Theory]
+    [InlineData("option deprecated = true;")]
+    [InlineData("option (google.api.default_host) = \"orders.example.com\";")]
+    [InlineData("option (custom) = { scopes: [\"a\", \"b\"] };")]
+    public void ServiceOptionsKeepMethodDeclarations(string option)
     {
         // Arrange
-        const string source = "service S { option (custom) = true; rpc M (R) returns (R); }";
+        var source =
+            $"service S {{ {option} rpc M (R) returns (R) {{ option idempotency_level = IDEMPOTENT; }} }}";
 
         // Act
         var file = ProtoParser.Parse(source);
 
         // Assert
         Assert.True(file.IsComplete);
-        Assert.False(Assert.Single(file.Services).IsKnown);
+        Assert.Equal(
+            ProtectionState.Protected,
+            Assert.Single(file.Services).Methods["M"].Idempotency
+        );
+    }
+
+    [Theory]
+    [InlineData("edition = \"2099\"; package future.api; service S {}", "future.api")]
+    [InlineData("syntax = \"proto3\"; unknown; package late;", "late")]
+    [InlineData("package known; message M { string value = 1 @ }", "known")]
+    [InlineData("message M { string package = 1; } service S {", null)]
+    [InlineData("service S {", null)]
+    [InlineData("edition = \"2099\"; package .p;", null)]
+    public void UnreadableFileKeepsItsPackageWhenPossible(string source, string? package)
+    {
+        // Arrange
+        var text = source;
+
+        // Act
+        var file = ProtoParser.Parse(text);
+
+        // Assert
+        Assert.False(file.IsComplete);
+        Assert.Equal(package, file.Package);
     }
 
     [Fact]

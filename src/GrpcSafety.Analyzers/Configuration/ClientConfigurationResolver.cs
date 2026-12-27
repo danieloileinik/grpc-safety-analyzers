@@ -12,8 +12,12 @@ internal sealed class ClientConfigurationResolver(
     ClientRegistrationIndex registrations
 ) : IClientConfigurationResolver
 {
+    private readonly INamedTypeSymbol? _providerExtensions =
+        symbols.Compilation.GetTypeByMetadataName(
+            "Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions"
+        );
     private readonly InjectedClientResolver _injectedClients = new(symbols);
-    private readonly LocalValueResolver _locals = new(symbols.Compilation);
+    private readonly LocalValueResolver _locals = symbols.Locals;
 
     public ClientConfiguration Resolve(GrpcCall call, CancellationToken cancellationToken)
     {
@@ -22,9 +26,10 @@ internal sealed class ClientConfigurationResolver(
 
         if (
             instance
-            is ILocalReferenceOperation
-                or IFieldReferenceOperation
-                or IParameterReferenceOperation
+                is ILocalReferenceOperation
+                    or IFieldReferenceOperation
+                    or IParameterReferenceOperation
+            || (!call.IsCallInvoker && instance is IPropertyReferenceOperation)
         )
         {
             var client = _injectedClients.FindClient(instance, cancellationToken);
@@ -42,6 +47,26 @@ internal sealed class ClientConfigurationResolver(
 
         if (call.IsCallInvoker)
             return ResolveInvoker(instance, cancellationToken);
+        if (
+            instance
+                is IInvocationOperation
+                {
+                    TargetMethod:
+                    {
+                        Name: "GetRequiredService" or "GetService",
+                        TypeArguments.Length: 1
+                    } resolution
+                }
+            && GrpcSymbols.Is(resolution.ContainingType, _providerExtensions)
+            && SymbolEqualityComparer.Default.Equals(
+                resolution.TypeArguments[0],
+                call.Invocation.TargetMethod.ContainingType
+            )
+        )
+            return registrations.Resolve(
+                call.Invocation.TargetMethod.ContainingType,
+                cancellationToken
+            );
 
         if (
             instance
@@ -83,7 +108,7 @@ internal sealed class ClientConfigurationResolver(
 
     private static IOperation? UnwrapReceiver(IOperation? operation)
     {
-        operation = DeadlineResolver.Unwrap(operation);
+        operation = LocalValueResolver.Unwrap(operation);
         while (operation is IConditionalAccessInstanceOperation)
         {
             var parent = operation.Parent;
@@ -91,7 +116,7 @@ internal sealed class ClientConfigurationResolver(
                 parent = parent.Parent;
 
             operation = parent is IConditionalAccessOperation conditionalAccess
-                ? DeadlineResolver.Unwrap(conditionalAccess.Operation)
+                ? LocalValueResolver.Unwrap(conditionalAccess.Operation)
                 : null;
         }
 
@@ -128,16 +153,10 @@ internal sealed class ClientConfigurationResolver(
         )
             return ClientConfiguration.Opaque;
 
-        var address = invocation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter?.Name is "address"
-        );
-        if (address?.Value.ConstantValue is not { HasValue: true, Value: string })
-            return ClientConfiguration.Opaque;
-
         var options = invocation.Arguments.FirstOrDefault(argument =>
             GrpcSymbols.Is(argument.Parameter?.Type, symbols.ChannelOptions)
         );
-        var value = DeadlineResolver.Unwrap(options?.Value);
+        var value = LocalValueResolver.Unwrap(options?.Value);
 
         var reader = new ChannelConfigurationReader(symbols);
         return value is null || reader.ReadOptions(value, cancellationToken)

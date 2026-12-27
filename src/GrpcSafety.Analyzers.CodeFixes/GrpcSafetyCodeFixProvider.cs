@@ -23,6 +23,7 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             DiagnosticIds.MissingDeadlinePropagation,
             DiagnosticIds.MissingCancellationPropagation,
             DiagnosticIds.InvalidDeadlineKind,
+            DiagnosticIds.IgnoredCallOptions,
         ];
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
@@ -41,6 +42,12 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
         foreach (var diagnostic in context.Diagnostics)
         {
             var node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+            if (diagnostic.Id is DiagnosticIds.IgnoredCallOptions)
+            {
+                RegisterOptionsAssignment(context, diagnostic, root, node, model);
+                continue;
+            }
+
             if (diagnostic.Id is DiagnosticIds.InvalidDeadlineKind)
             {
                 var clock = FindLocalClock(model.GetOperation(node, context.CancellationToken));
@@ -100,6 +107,57 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
         }
     }
 
+    private static void RegisterOptionsAssignment(
+        CodeFixContext context,
+        Diagnostic diagnostic,
+        SyntaxNode root,
+        SyntaxNode node,
+        SemanticModel model
+    )
+    {
+        if (
+            node is not InvocationExpressionSyntax { Parent: ExpressionStatementSyntax } expression
+            || model.GetOperation(node, context.CancellationToken) is not IInvocationOperation call
+        )
+            return;
+
+        var optionsType = model.Compilation.GetTypeByMetadataName("Grpc.Core.CallOptions");
+        IOperation? receiver = call;
+        while (
+            receiver is IInvocationOperation step
+            && SymbolEqualityComparer.Default.Equals(step.TargetMethod.ContainingType, optionsType)
+        )
+            receiver = step.Instance;
+
+        if (
+            receiver
+            is not ILocalReferenceOperation
+            {
+                Syntax: IdentifierNameSyntax name,
+                Local: { IsConst: false, IsForEach: false, IsUsing: false, RefKind: RefKind.None }
+            }
+        )
+            return;
+
+        var assignment = SyntaxFactory
+            .AssignmentExpression(
+                SyntaxKind.SimpleAssignmentExpression,
+                name.WithoutTrivia(),
+                expression.WithoutTrivia()
+            )
+            .WithTriviaFrom(expression)
+            .WithAdditionalAnnotations(Formatter.Annotation);
+
+        RegisterReplacement(
+            context,
+            diagnostic,
+            root,
+            expression,
+            assignment,
+            "Assign the updated call options"
+        );
+    }
+
     private static IdentifierNameSyntax? FindContextParameter(
         Diagnostic diagnostic,
         SyntaxNode root,
@@ -124,6 +182,20 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
                 is not { } parameter
         )
             return null;
+
+        // A name may bind speculatively even when a static function cannot capture it.
+        foreach (var ancestor in invocation.Ancestors())
+        {
+            if (ancestor is BaseMethodDeclarationSyntax)
+                break;
+            if (
+                ancestor is LocalFunctionStatementSyntax local
+                    && local.Modifiers.Any(SyntaxKind.StaticKeyword)
+                || ancestor is AnonymousFunctionExpressionSyntax lambda
+                    && lambda.Modifiers.Any(SyntaxKind.StaticKeyword)
+            )
+                return null;
+        }
 
         var symbol = model.GetDeclaredSymbol(parameter, cancellationToken);
         var name = SyntaxFactory.IdentifierName(parameter.Identifier.WithoutTrivia());
@@ -245,6 +317,7 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
 
     private static MemberAccessExpressionSyntax? FindLocalClock(IOperation? operation)
     {
+        var hasPositiveOffset = false;
         while (operation is not null)
         {
             switch (operation)
@@ -254,8 +327,13 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
                     Property: { Name: "Now", IsStatic: true } property,
                     Syntax: MemberAccessExpressionSyntax member
                 } when property.ContainingType.SpecialType is SpecialType.System_DateTime:
-                    return member;
-                case IInvocationOperation { Instance: { } receiver, TargetMethod: { } method }
+                    return hasPositiveOffset ? member : null;
+                case IInvocationOperation
+                {
+                    Instance: { } receiver,
+                    TargetMethod: { } method,
+                    Arguments.Length: 1
+                } offset
                     when method.ContainingType.SpecialType is SpecialType.System_DateTime
                         && method.ReturnType.SpecialType is SpecialType.System_DateTime
                         && method.Name
@@ -265,6 +343,13 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
                                 or "AddSeconds"
                                 or "AddMinutes"
                                 or "AddHours":
+                    // A bare UtcNow or a non-positive offset is already expired.
+                    if (
+                        offset.Arguments[0].Value.ConstantValue
+                        is not { HasValue: true, Value: > 0d or > 0L or > 0 }
+                    )
+                        return null;
+                    hasPositiveOffset = true;
                     operation = receiver;
                     break;
                 case IConversionOperation { OperatorMethod: null } conversion:

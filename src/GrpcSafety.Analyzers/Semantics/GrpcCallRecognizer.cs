@@ -11,25 +11,44 @@ internal sealed class GrpcCallRecognizer(GrpcSymbols symbols)
         var method = invocation.TargetMethod;
         var isCallInvoker = IsCallInvokerMethod(method);
 
-        var isGeneratedClientCall = GrpcSymbols.DerivesFrom(method.ContainingType, symbols.ClientBase)
-                                    && IsGenerated(method)
-                                    && method.Parameters.Any(parameter =>
-                                        GrpcSymbols.Is(parameter.Type, symbols.CallOptions)
-                                        || (parameter.Name is "deadline" &&
-                                            GrpcSymbols.IsNullableDateTime(parameter.Type)));
+        var isGeneratedClientCall =
+            GrpcSymbols.DerivesFrom(method.ContainingType, symbols.ClientBase)
+            && IsGenerated(method)
+            && method.Parameters.Any(parameter =>
+                GrpcSymbols.Is(parameter.Type, symbols.CallOptions)
+                || (parameter.Name is "deadline" && GrpcSymbols.IsNullableDateTime(parameter.Type))
+            );
 
         call = new GrpcCall(invocation, isCallInvoker);
         return isCallInvoker || isGeneratedClientCall;
     }
 
+    // Expression trees, such as mock setups, describe calls without running them.
+    public bool IsInExpressionTree(IOperation operation)
+    {
+        for (var current = operation; current is not null; current = current.Parent)
+            if (
+                current is IConversionOperation { Operand: IAnonymousFunctionOperation } conversion
+                && GrpcSymbols.Is(conversion.Type, symbols.Expression)
+            )
+                return true;
+
+        return false;
+    }
+
     private bool IsCallInvokerMethod(IMethodSymbol method)
     {
         method = method.OriginalDefinition;
-        while (method.OverriddenMethod is { } overriddenMethod) method = overriddenMethod;
+        while (method.OverriddenMethod is { } overriddenMethod)
+            method = overriddenMethod;
 
         return GrpcSymbols.Is(method.ContainingType, symbols.CallInvoker)
-               && method.Name is "AsyncUnaryCall" or "BlockingUnaryCall" or "AsyncServerStreamingCall"
-                   or "AsyncClientStreamingCall" or "AsyncDuplexStreamingCall";
+            && method.Name
+                is "AsyncUnaryCall"
+                    or "BlockingUnaryCall"
+                    or "AsyncServerStreamingCall"
+                    or "AsyncClientStreamingCall"
+                    or "AsyncDuplexStreamingCall";
     }
 
     private bool IsGenerated(ISymbol symbol)

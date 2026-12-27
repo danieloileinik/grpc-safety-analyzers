@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using GrpcSafety.Analyzers.Analysis;
 using GrpcSafety.Analyzers.Configuration;
+using GrpcSafety.Analyzers.Protobuf;
 using GrpcSafety.Analyzers.Semantics;
 using GrpcSafety.Analyzers.Tests.TestSupport;
 using Microsoft.CodeAnalysis;
@@ -198,7 +199,7 @@ public sealed class DeadlinePropagationEvidenceTests
                 model.GetOperation(invocation) is IInvocationOperation operation
                 && recognizer.TryRecognize(operation, out var call)
             )
-                return new CallAnalysisPipeline(symbols, []).Analyze(
+                return new CallAnalysisPipeline(symbols, new ProtoContractResolver([])).Analyze(
                     call,
                     new GrpcSafetyOptions(false),
                     CancellationToken.None

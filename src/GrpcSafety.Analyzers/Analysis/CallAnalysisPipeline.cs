@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using GrpcSafety.Analyzers.Configuration;
@@ -10,10 +9,8 @@ namespace GrpcSafety.Analyzers.Analysis;
 
 internal sealed class CallAnalysisPipeline
 {
-    private readonly ImmutableArray<AdditionalText> _additionalFiles;
     private readonly IClientConfigurationResolver _clientConfigurations;
     private readonly IRetryPolicyResolver _retryPolicies;
-    private readonly IProtoContractResolver _protoContracts;
     private readonly RpcHandlerRecognizer _handlers;
     private readonly LocalValueResolver _locals;
     private readonly CallArgumentResolver _arguments;
@@ -22,22 +19,19 @@ internal sealed class CallAnalysisPipeline
 
     public CallAnalysisPipeline(
         GrpcSymbols symbols,
-        ImmutableArray<AdditionalText> additionalFiles,
-        ClientRegistrationIndex? registrations = null,
-        IProtoContractResolver? protoContracts = null
+        IProtoContractResolver protoContracts,
+        ClientRegistrationIndex? registrations = null
     )
     {
-        _additionalFiles = additionalFiles;
         _clientConfigurations = new ClientConfigurationResolver(
             symbols,
             registrations ?? new ClientRegistrationIndex(symbols)
         );
-        _retryPolicies = new RetryPolicyResolver(symbols);
-        _protoContracts = protoContracts ?? new ProtoContractResolver();
+        _retryPolicies = new RetryPolicyResolver(symbols, protoContracts);
         _handlers = new RpcHandlerRecognizer(symbols);
-        _locals = new LocalValueResolver(symbols.Compilation);
+        _locals = symbols.Locals;
         _arguments = new CallArgumentResolver(symbols, _locals);
-        _deadlines = new DeadlineResolver(symbols, _locals);
+        _deadlines = new DeadlineResolver(symbols);
         _cancellation = new CancellationTokenResolver(symbols, _locals);
     }
 
@@ -61,8 +55,7 @@ internal sealed class CallAnalysisPipeline
         var retry = _retryPolicies.Resolve(
             call,
             configuration,
-            _protoContracts,
-            _additionalFiles,
+            options.RequireExplicitIdempotency,
             cancellationToken
         );
         int? parentContextPosition =
@@ -80,7 +73,7 @@ internal sealed class CallAnalysisPipeline
             parent is not null,
             retry,
             missingCancellation,
-            deadline.InvalidKind,
+            deadline.Problem,
             parentContextPosition
         );
     }

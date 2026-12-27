@@ -1,22 +1,20 @@
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
 using GrpcSafety.Analyzers.Protobuf;
 using GrpcSafety.Analyzers.Semantics;
-using Microsoft.CodeAnalysis;
 
 namespace GrpcSafety.Analyzers.Configuration;
 
-internal sealed class RetryPolicyResolver(GrpcSymbols symbols) : IRetryPolicyResolver
+internal sealed class RetryPolicyResolver(GrpcSymbols symbols, IProtoContractResolver contracts)
+    : IRetryPolicyResolver
 {
-    private readonly GrpcMethodIdentityResolver _methods = new(symbols);
+    private readonly GrpcMethodIdentityResolver _methods = new(symbols, contracts);
 
     public RetrySafety Resolve(
         GrpcCall call,
         ClientConfiguration configuration,
-        IProtoContractResolver protoContracts,
-        ImmutableArray<AdditionalText> additionalFiles,
+        bool requireExplicit,
         CancellationToken cancellationToken
     )
     {
@@ -48,16 +46,27 @@ internal sealed class RetryPolicyResolver(GrpcSymbols symbols) : IRetryPolicyRes
             }
         }
 
-        if (selected?.Attempts is not > 1)
+        if (
+            selected?.EffectiveAttempts(channel.MaxRetryAttempts) is not int attempts
+            || attempts <= 1
+        )
             return RetrySafety.Unknown;
-        if (specificity == 0)
-            identity ??= _methods.Resolve(call, cancellationToken);
-        var idempotency = identity is { } resolved
-            ? protoContracts.ResolveIdempotency(resolved, additionalFiles, cancellationToken)
-            : ProtectionState.Unknown;
-        var defaultPolicyMethod =
-            specificity == 0 && idempotency != ProtectionState.Protected ? identity : null;
-        return new RetrySafety(idempotency, true, defaultPolicyMethod);
+
+        identity ??= _methods.Resolve(call, cancellationToken);
+        if (identity is not { } resolved)
+            return new RetrySafety(ProtectionState.Unknown, true);
+
+        var (state, reason) = contracts.ResolveIdempotency(
+            resolved,
+            requireExplicit,
+            cancellationToken
+        );
+        // Explicit selectors are diagnosed once at their MethodConfig.
+        RetryIssue? issue =
+            specificity == 0 && reason is not null
+                ? new RetryIssue(resolved, reason, selected, attempts)
+                : null;
+        return new RetrySafety(state, true, issue);
     }
 
     private static int Match(MethodNamePattern name, ProtoMethodIdentity? identity)

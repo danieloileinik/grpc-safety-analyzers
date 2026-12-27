@@ -6,9 +6,6 @@ namespace GrpcSafety.Analyzers;
 internal static class DiagnosticDescriptors
 {
     private const string Category = "GrpcSafety";
-    private const string IdempotencyTitle = "gRPC retries may be unsafe";
-    private const string IdempotencyDescription =
-        "Retry or hedging may repeat an RPC whose name or proto declaration does not establish idempotency.";
 
     public static readonly DiagnosticDescriptor MissingDeadline = Create(
         DiagnosticIds.MissingDeadline,
@@ -26,16 +23,9 @@ internal static class DiagnosticDescriptors
 
     public static readonly DiagnosticDescriptor UndeclaredIdempotency = Create(
         DiagnosticIds.UndeclaredIdempotency,
-        IdempotencyTitle,
-        "Retry may be unsafe because RPC idempotency is not guaranteed.",
-        IdempotencyDescription
-    );
-
-    public static readonly DiagnosticDescriptor UndeclaredIdempotencyAtCall = Create(
-        DiagnosticIds.UndeclaredIdempotency,
-        IdempotencyTitle,
-        "Retry may be unsafe for RPC '{0}' because its idempotency is not guaranteed.",
-        IdempotencyDescription
+        "gRPC retries may be unsafe",
+        "{0} allows up to {1} attempts for '{2}', but {3}",
+        "Retry or hedging may repeat an RPC without confirmed idempotency."
     );
 
     public static readonly DiagnosticDescriptor RetryWithoutDeadline = Create(
@@ -59,15 +49,30 @@ internal static class DiagnosticDescriptors
         "The gRPC client requires deadlines in UTC and accepts DateTime.MinValue and DateTime.MaxValue as special values."
     );
 
+    public static readonly DiagnosticDescriptor IgnoredCallOptions = Create(
+        DiagnosticIds.IgnoredCallOptions,
+        "Updated gRPC call options are discarded",
+        "Use the CallOptions returned by '{0}'",
+        "CallOptions.With methods return an updated copy. Ignoring the result leaves the original options unchanged."
+    );
+
+    public static readonly DiagnosticDescriptor ExpiredDeadline = Create(
+        DiagnosticIds.ExpiredDeadline,
+        "gRPC deadline has already expired",
+        "Set a future UTC deadline for this gRPC call",
+        "The supplied deadline is at or before the current time, so the call can fail before it reaches the server."
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
         MissingDeadlinePropagation,
         UndeclaredIdempotency,
-        UndeclaredIdempotencyAtCall,
         RetryWithoutDeadline,
         MissingCancellationPropagation,
         InvalidDeadlineKind,
+        IgnoredCallOptions,
+        ExpiredDeadline,
     ];
 
     private static DiagnosticDescriptor Create(

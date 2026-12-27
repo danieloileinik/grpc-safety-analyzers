@@ -6,33 +6,39 @@ namespace GrpcSafety.Analyzers.Semantics;
 internal sealed class GrpcSymbols(Compilation compilation)
 {
     public Compilation Compilation { get; } = compilation;
-
+    public LocalValueResolver Locals { get; } = new(compilation);
     public INamedTypeSymbol? ServerCallContext { get; } =
         compilation.GetTypeByMetadataName("Grpc.Core.ServerCallContext");
-
+    public INamedTypeSymbol? DateTimeOffset { get; } =
+        compilation.GetTypeByMetadataName("System.DateTimeOffset");
     public INamedTypeSymbol? TimeSpan { get; } =
         compilation.GetTypeByMetadataName("System.TimeSpan");
-
-    public INamedTypeSymbol? Uri { get; } = compilation.GetTypeByMetadataName("System.Uri");
-
+    public INamedTypeSymbol? Expression { get; } =
+        compilation.GetTypeByMetadataName("System.Linq.Expressions.Expression`1");
+    public INamedTypeSymbol? HttpClientHandler { get; } =
+        compilation.GetTypeByMetadataName("System.Net.Http.HttpClientHandler");
+    public INamedTypeSymbol? SocketsHttpHandler { get; } =
+        compilation.GetTypeByMetadataName("System.Net.Http.SocketsHttpHandler");
     public INamedTypeSymbol? ClientBase { get; } =
         compilation.GetTypeByMetadataName("Grpc.Core.ClientBase`1");
-
     public INamedTypeSymbol? CallInvoker { get; } =
         compilation.GetTypeByMetadataName("Grpc.Core.CallInvoker");
-
     public INamedTypeSymbol? CallOptions { get; } =
         compilation.GetTypeByMetadataName("Grpc.Core.CallOptions");
-
     public INamedTypeSymbol? CancellationToken { get; } =
         compilation.GetTypeByMetadataName("System.Threading.CancellationToken");
-
     public INamedTypeSymbol? Method { get; } =
         compilation.GetTypeByMetadataName("Grpc.Core.Method`2");
-
+    public INamedTypeSymbol? AsyncUnaryCall { get; } =
+        compilation.GetTypeByMetadataName("Grpc.Core.AsyncUnaryCall`1");
+    public INamedTypeSymbol? AsyncServerStreamingCall { get; } =
+        compilation.GetTypeByMetadataName("Grpc.Core.AsyncServerStreamingCall`1");
+    public INamedTypeSymbol? AsyncClientStreamingCall { get; } =
+        compilation.GetTypeByMetadataName("Grpc.Core.AsyncClientStreamingCall`2");
+    public INamedTypeSymbol? AsyncDuplexStreamingCall { get; } =
+        compilation.GetTypeByMetadataName("Grpc.Core.AsyncDuplexStreamingCall`2");
     public INamedTypeSymbol? Channel { get; } =
         compilation.GetTypeByMetadataName("Grpc.Net.Client.GrpcChannel");
-
     public INamedTypeSymbol? ChannelOptions { get; } =
         compilation.GetTypeByMetadataName("Grpc.Net.Client.GrpcChannelOptions");
 

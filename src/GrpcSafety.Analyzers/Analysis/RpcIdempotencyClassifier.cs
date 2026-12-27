@@ -4,22 +4,45 @@ namespace GrpcSafety.Analyzers.Analysis;
 
 internal static class RpcIdempotencyClassifier
 {
-    public static ProtectionState Classify(string method, ProtectionState? declaredIdempotency = null)
+    public static (ProtectionState State, string? Reason) Classify(
+        string method,
+        ProtectionState? declaration,
+        bool requireExplicit
+    )
     {
-        var inferred = method switch
+        return declaration switch
         {
-            _ when StartsWith(method, "Get") || StartsWith(method, "List") || StartsWith(method, "Find") =>
+            ProtectionState.Protected => (ProtectionState.Protected, null),
+            ProtectionState.Unprotected => (
+                ProtectionState.Unprotected,
+                "the contract declares IDEMPOTENCY_UNKNOWN"
+            ),
+            ProtectionState.Unknown => (
+                ProtectionState.Unknown,
+                "the idempotency declaration is ambiguous or unsupported"
+            ),
+            _ when requireExplicit => (
+                ProtectionState.Unknown,
+                "an explicit idempotency declaration is required"
+            ),
+            _ when StartsWith("Get") || StartsWith("List") || StartsWith("Find") => (
                 ProtectionState.Protected,
-            _ when StartsWith(method, "Create") || StartsWith(method, "Delete") || StartsWith(method, "Increment")
-                   || StartsWith(method, "Charge") || StartsWith(method, "Append") => ProtectionState.Unprotected,
-            _ => ProtectionState.Unknown
+                null
+            ),
+            _ when StartsWith("Create")
+                    || StartsWith("Delete")
+                    || StartsWith("Increment")
+                    || StartsWith("Charge")
+                    || StartsWith("Append") => (
+                ProtectionState.Unprotected,
+                "the RPC name suggests a write and idempotency is undeclared"
+            ),
+            _ => (ProtectionState.Unknown, "RPC idempotency is undeclared"),
         };
 
-        return declaredIdempotency ?? inferred;
-    }
-
-    private static bool StartsWith(string method, string prefix)
-    {
-        return method.StartsWith(prefix, StringComparison.Ordinal);
+        // Match whole words, so ListenForEvents is not treated as a List operation.
+        bool StartsWith(string prefix) =>
+            method.StartsWith(prefix, StringComparison.Ordinal)
+            && (method.Length == prefix.Length || !char.IsLower(method[prefix.Length]));
     }
 }

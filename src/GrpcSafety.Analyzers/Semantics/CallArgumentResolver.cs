@@ -28,6 +28,7 @@ internal sealed class CallArgumentResolver(GrpcSymbols symbols, LocalValueResolv
     {
         CallArgument? deadline = null;
         CallArgument? cancellation = null;
+        bool? noPropagationToken = null;
         var current = locals.Resolve(options, cancellationToken);
         for (var depth = 0; depth <= 32; depth++)
         {
@@ -38,12 +39,16 @@ internal sealed class CallArgumentResolver(GrpcSymbols symbols, LocalValueResolv
                 return new CallArguments(
                     deadline ?? default(CallArgument),
                     cancellation ?? default(CallArgument),
-                    true,
+                    noPropagationToken ?? true,
                     options
                 );
 
             if (
-                current is IObjectCreationOperation { Initializer: null } creation
+                current
+                    is IObjectCreationOperation
+                    {
+                        Initializer: null or { Initializers.IsEmpty: true }
+                    } creation
                 && GrpcSymbols.Is(creation.Type, symbols.CallOptions)
             )
             {
@@ -51,7 +56,7 @@ internal sealed class CallArgumentResolver(GrpcSymbols symbols, LocalValueResolv
                 return new CallArguments(
                     deadline ?? ReadArgument(creation.Arguments, "deadline"),
                     cancellation ?? ReadArgument(creation.Arguments, "cancellationToken"),
-                    token is null || token.ConstantValue is { HasValue: true, Value: null },
+                    noPropagationToken ?? (token is null || IsNull(token, cancellationToken)),
                     options
                 );
             }
@@ -75,6 +80,9 @@ internal sealed class CallArgumentResolver(GrpcSymbols symbols, LocalValueResolv
                 case "WithCancellationToken":
                     cancellation ??= new CallArgument(invocation.Arguments[0].Value);
                     break;
+                case "WithPropagationToken":
+                    noPropagationToken ??= IsNull(invocation.Arguments[0].Value, cancellationToken);
+                    break;
                 case "WithHeaders" or "WithWriteOptions" or "WithCredentials" or "WithWaitForReady":
                     break;
                 default:
@@ -84,8 +92,12 @@ internal sealed class CallArgumentResolver(GrpcSymbols symbols, LocalValueResolv
             current = locals.Resolve(receiver, cancellationToken);
         }
 
-        return new CallArguments(deadline, cancellation, false, options);
+        return new CallArguments(deadline, cancellation, noPropagationToken is true, options);
     }
+
+    private bool IsNull(IOperation operation, CancellationToken cancellationToken) =>
+        locals.Resolve(operation, cancellationToken).ConstantValue
+            is { HasValue: true, Value: null };
 
     private static CallArgument ReadArgument(
         ImmutableArray<IArgumentOperation> arguments,

@@ -78,6 +78,35 @@ public sealed class StrictModeTests
     }
 
     [Theory]
+    [InlineData(
+        "System.Linq.Expressions.Expression<Func<Greeter.GreeterClient, HelloReply>>",
+        false
+    )]
+    [InlineData("Func<Greeter.GreeterClient, HelloReply>", true)]
+    public async Task CallsDescribedByExpressionTreesAreIgnored(string type, bool warning)
+    {
+        // Arrange
+        const string call = "target.SayHello(null, null, null, default)";
+        var test = new GrpcAnalyzerTest
+        {
+            TestCode = GrpcTestSource.Wrap(
+                $"{type} setup = target => {(warning ? "{|#0:" + call + "|}" : call)};"
+            ),
+        };
+        test.Configure("grpc_safety.strict = true");
+        if (warning)
+            test.ExpectedDiagnostics.Add(
+                new DiagnosticResult(DiagnosticDescriptors.MissingDeadline).WithLocation(0)
+            );
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Theory]
     [InlineData("false")]
     [InlineData("invalid")]
     public async Task DisabledOrInvalidStrictOptionDoesNotReport(string value)
