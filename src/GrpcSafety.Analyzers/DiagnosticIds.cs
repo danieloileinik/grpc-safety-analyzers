@@ -20,4 +20,5 @@ internal static class DiagnosticIds
     public const string InvalidRetryPolicy = "GRPC016";
     public const string NamelessMethodConfig = "GRPC017";
     public const string UnreachableCancellationHandler = "GRPC018";
+    public const string UnforwardedCancellation = "GRPC019";
 }

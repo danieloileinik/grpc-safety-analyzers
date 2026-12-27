@@ -136,6 +136,14 @@ internal static class DiagnosticDescriptors
         "A cancelled or expired call throws RpcException unless GrpcChannelOptions.ThrowOperationCanceledOnCancellation is set."
     );
 
+    public static readonly DiagnosticDescriptor UnforwardedCancellation = Create(
+        DiagnosticIds.UnforwardedCancellation,
+        "RPC cancellation is not forwarded",
+        "Pass the parent RPC cancellation token to '{0}'",
+        "Work without the token of the parent RPC continues after the caller has cancelled the call or its deadline has expired.",
+        DiagnosticSeverity.Info
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
@@ -156,6 +164,7 @@ internal static class DiagnosticDescriptors
         InvalidRetryPolicy,
         NamelessMethodConfig,
         UnreachableCancellationHandler,
+        UnforwardedCancellation,
     ];
 
     private static DiagnosticDescriptor Create(

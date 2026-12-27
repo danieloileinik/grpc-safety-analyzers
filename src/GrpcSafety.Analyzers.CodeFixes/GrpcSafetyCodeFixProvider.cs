@@ -28,6 +28,7 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             DiagnosticIds.IgnoredCallOptions,
             DiagnosticIds.BlockingCall,
             DiagnosticIds.UnreachableCancellationHandler,
+            DiagnosticIds.UnforwardedCancellation,
         ];
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
@@ -97,6 +98,12 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             if (diagnostic.Id is DiagnosticIds.BlockingCall)
             {
                 RegisterAwait(context, diagnostic, root, invocation, model);
+                continue;
+            }
+
+            if (diagnostic.Id is DiagnosticIds.UnforwardedCancellation)
+            {
+                RegisterToken(context, diagnostic, root, invocation, call, model);
                 continue;
             }
 
@@ -182,6 +189,39 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
                 invocation,
                 replacement.WithAdditionalAnnotations(Formatter.Annotation),
                 title
+            );
+    }
+
+    private static void RegisterToken(
+        CodeFixContext context,
+        Diagnostic diagnostic,
+        SyntaxNode root,
+        InvocationExpressionSyntax invocation,
+        IInvocationOperation call,
+        SemanticModel model
+    )
+    {
+        if (
+            diagnostic.Properties.TryGetValue(DiagnosticProperties.TokenParameter, out var name)
+            && name is not null
+            && FindContextParameter(diagnostic, root, invocation, model, context.CancellationToken)
+                is { } parent
+            && CallArgumentEditor.AddToken(
+                invocation,
+                call,
+                model,
+                name,
+                CallArgumentEditor.Access(parent, "CancellationToken")
+            )
+                is { } replacement
+        )
+            RegisterReplacement(
+                context,
+                diagnostic,
+                root,
+                invocation,
+                replacement.WithAdditionalAnnotations(Formatter.Annotation),
+                "Propagate the parent RPC cancellation token"
             );
     }
 

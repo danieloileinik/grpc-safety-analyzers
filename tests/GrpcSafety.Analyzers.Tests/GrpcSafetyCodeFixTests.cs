@@ -525,6 +525,60 @@ public sealed class GrpcSafetyCodeFixTests
         Assert.Empty(await AnalyzeAsync(updated));
     }
 
+    [Theory]
+    [InlineData("Task.Delay(1)", "Task.Delay(1, context.CancellationToken)")]
+    [InlineData("LoadAsync()", "LoadAsync(token: context.CancellationToken)")]
+    [InlineData("LoadAsync(id: 1)", "LoadAsync(id: 1, token: context.CancellationToken)")]
+    [InlineData("LoadAsync(1)", "LoadAsync(1, context.CancellationToken)")]
+    [InlineData("this.ExtendAsync(1)", "this.ExtendAsync(1, context.CancellationToken)")]
+    [InlineData(
+        "Extensions.ExtendAsync(this, 1)",
+        "Extensions.ExtendAsync(this, 1, context.CancellationToken)"
+    )]
+    [InlineData("new Func<Task>(static () => LoadAsync(1))()", null)]
+    public async Task UnforwardedCancellationFixPassesTheToken(string call, string? expected)
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var document = await CreateDocumentAsync(
+            workspace,
+            $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Grpc.Core;
+
+            public sealed class Service
+            {
+                public async Task RunAsync(ServerCallContext context) => await {{call}};
+                private static Task LoadAsync(int id = 1, CancellationToken token = default) => Task.CompletedTask;
+            }
+
+            public static class Extensions
+            {
+                public static Task ExtendAsync(this Service service, int id) => Task.CompletedTask;
+                public static Task ExtendAsync(this Service service, int id, CancellationToken token) => Task.CompletedTask;
+            }
+            """
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+
+        // Act
+        var updated = await ApplyFixAsync(document, diagnostic);
+
+        // Assert
+        Assert.Equal(DiagnosticIds.UnforwardedCancellation, diagnostic.Id);
+        if (expected is null)
+        {
+            Assert.Null(updated);
+            return;
+        }
+
+        Assert.NotNull(updated);
+        Assert.Contains($"await {expected};", (await updated.GetTextAsync()).ToString());
+        Assert.Empty(await AnalyzeAsync(updated));
+    }
+
     private static async Task<Document?> ApplyFixAsync(Document document, Diagnostic diagnostic)
     {
         var fixes = new List<CodeAction>();

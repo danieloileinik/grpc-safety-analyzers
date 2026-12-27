@@ -37,6 +37,18 @@ internal sealed class RpcHandlerRecognizer(GrpcSymbols symbols)
         return null;
     }
 
+    // A code fix can use the context only when no other value replaces it.
+    public int? FindStablePosition(
+        IParameterSymbol context,
+        SyntaxTree tree,
+        CancellationToken cancellationToken
+    ) =>
+        symbols.Locals.IsStable(context, cancellationToken)
+            ? context
+                .Locations.FirstOrDefault(location => location.SourceTree == tree)
+                ?.SourceSpan.Start
+            : null;
+
     public bool IsHostedServiceEntryPoint(ISymbol? enclosing)
     {
         if (enclosing is not IMethodSymbol method)

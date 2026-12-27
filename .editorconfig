@@ -31,6 +31,7 @@ dotnet_diagnostic.GRPC015.severity = suggestion
 dotnet_diagnostic.GRPC016.severity = warning
 dotnet_diagnostic.GRPC017.severity = warning
 dotnet_diagnostic.GRPC018.severity = warning
+dotnet_diagnostic.GRPC019.severity = suggestion
 grpc_safety.strict = false
 grpc_safety.require_explicit_idempotency = false
 

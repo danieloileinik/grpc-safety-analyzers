@@ -44,6 +44,8 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                 new ClientConfigurationResolver(symbols, registrations)
             );
             start.RegisterOperationAction(cancellationHandlers.Analyze, OperationKind.Try);
+            var unforwarded = new UnforwardedCancellationAnalyzer(symbols, recognizer);
+            start.RegisterOperationAction(unforwarded.Analyze, OperationKind.Invocation);
             start.RegisterOperationAction(
                 operation => AnalyzeDiscardedOptions(operation, symbols),
                 OperationKind.ExpressionStatement

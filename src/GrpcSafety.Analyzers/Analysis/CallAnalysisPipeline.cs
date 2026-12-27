@@ -64,14 +64,13 @@ internal sealed class CallAnalysisPipeline
             && configuration.ContextPropagation is ProtectionState.Unprotected
             && _cancellation.IsDefinitelyMissing(arguments, cancellationToken);
         var retry = _retryPolicies.Resolve(call, configuration, options, cancellationToken);
-        int? parentContextPosition =
-            parent is not null && _locals.IsStable(parent, cancellationToken)
-                ? parent
-                    .Locations.FirstOrDefault(location =>
-                        location.SourceTree == call.Invocation.Syntax.SyntaxTree
-                    )
-                    ?.SourceSpan.Start
-                : null;
+        var parentContextPosition = parent is null
+            ? null
+            : _handlers.FindStablePosition(
+                parent,
+                call.Invocation.Syntax.SyntaxTree,
+                cancellationToken
+            );
 
         return CallSafetyClassifier.Classify(
             protection,

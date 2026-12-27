@@ -34,6 +34,7 @@ internal sealed class GrpcAnalyzerTest : CSharpAnalyzerTest<GrpcSafetyAnalyzer, 
         DisabledDiagnostics.AddRange([
             DiagnosticIds.UnboundedChildDeadline,
             DiagnosticIds.UnresolvedClientSetup,
+            DiagnosticIds.UnforwardedCancellation,
         ]);
 
         TestState.AdditionalReferences.AddRange([

@@ -115,6 +115,47 @@ internal static class CallArgumentEditor
             : null;
     }
 
+    // Adds a token to any other method, by position when no argument is skipped.
+    public static InvocationExpressionSyntax? AddToken(
+        InvocationExpressionSyntax invocation,
+        IInvocationOperation call,
+        SemanticModel model,
+        string parameterName,
+        ExpressionSyntax value
+    )
+    {
+        var method = call.TargetMethod;
+        var index =
+            method.Parameters.FirstOrDefault(parameter => parameter.Name == parameterName)?.Ordinal
+            ?? method.Parameters.Length;
+        if (
+            call.Arguments.FirstOrDefault()?.Syntax is not ArgumentSyntax
+            && method.IsExtensionMethod
+        )
+            index--;
+
+        var arguments = invocation.ArgumentList.Arguments;
+        var isNext = arguments.Count == index && arguments.All(item => item.NameColon is null);
+        var replacement = invocation.AddArgumentListArguments(
+            isNext ? SyntaxFactory.Argument(value) : NamedArgument(parameterName, value)
+        );
+        if (invocation.Expression is MemberBindingExpressionSyntax)
+            return replacement;
+
+        return
+            model
+                .GetSpeculativeSymbolInfo(
+                    invocation.SpanStart,
+                    replacement,
+                    SpeculativeBindingOption.BindAsExpression
+                )
+                .Symbol
+                is IMethodSymbol target
+            && target.Parameters.Any(parameter => parameter.Name == parameterName)
+            ? replacement
+            : null;
+    }
+
     private static IArgumentOperation? FindArgument(
         IInvocationOperation call,
         INamedTypeSymbol? type
