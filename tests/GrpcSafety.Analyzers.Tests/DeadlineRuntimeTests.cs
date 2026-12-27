@@ -1,14 +1,10 @@
 using System;
-using System.Collections.Concurrent;
-using System.Net;
-using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Threading;
 using System.Threading.Tasks;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Grpc.Net.Client.Configuration;
 using GrpcSafety.Analyzers.Tests.Fixtures;
+using GrpcSafety.Analyzers.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -121,26 +117,5 @@ public sealed class DeadlineRuntimeTests
         // Assert
         Assert.Contains("DateTimeKind.Utc", error.Message);
         Assert.Empty(transport.Timeouts);
-    }
-
-    private sealed class CaptureTransport : HttpMessageHandler
-    {
-        public ConcurrentQueue<bool> Timeouts { get; } = new();
-
-        protected override Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request,
-            CancellationToken cancellationToken
-        )
-        {
-            Timeouts.Enqueue(request.Headers.Contains("grpc-timeout"));
-            var response = new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Version = HttpVersion.Version20,
-                Content = new ByteArrayContent([]),
-            };
-            response.Content.Headers.ContentType = new MediaTypeHeaderValue("application/grpc");
-            response.Headers.Add("grpc-status", "14");
-            return Task.FromResult(response);
-        }
     }
 }

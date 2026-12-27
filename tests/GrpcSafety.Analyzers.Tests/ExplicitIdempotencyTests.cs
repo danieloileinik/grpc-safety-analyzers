@@ -1,5 +1,6 @@
 using System.Threading.Tasks;
 using GrpcSafety.Analyzers.Tests.TestSupport;
+using Microsoft.CodeAnalysis.Testing;
 using Xunit;
 
 namespace GrpcSafety.Analyzers.Tests;
@@ -91,7 +92,7 @@ public sealed class ExplicitIdempotencyTests
     {
         // Arrange
         var broad = RetryTestSource.Method(
-            RetryTestSource.Retry.Replace("MaxAttempts = 3", "MaxAttempts = 9"),
+            RetryTestSource.Retry.Replace("MaxAttempts = 3", "MaxAttempts = {|#1:9|}"),
             "new MethodName { Service = \"store.Orders\" }"
         );
         var specific = "new MethodConfig { Names = { " + GetOrder + " } }";
@@ -117,6 +118,11 @@ public sealed class ExplicitIdempotencyTests
             RetryTestSource
                 .Warning("store.Orders/GetShipping", Required, attempts: 5)
                 .WithLocation(0)
+        );
+        test.ExpectedDiagnostics.Add(
+            new DiagnosticResult(DiagnosticDescriptors.CappedRetryAttempts)
+                .WithLocation(1)
+                .WithArguments(9, 5)
         );
 
         // Act

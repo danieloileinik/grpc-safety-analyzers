@@ -58,6 +58,22 @@ internal sealed class RetryConfigurationAnalyzer(
         foreach (var method in configuration.Methods)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
+            ReportUnmatchedSelectors(method, context);
+            if (
+                configuration.UsesDefaultLimit
+                && method.Attempts is { } requested
+                && requested.Count > configuration.MaxRetryAttempts
+                && _reported.TryAdd(requested.Location, 0)
+            )
+                context.ReportDiagnostic(
+                    Diagnostic.Create(
+                        DiagnosticDescriptors.CappedRetryAttempts,
+                        requested.Location,
+                        requested.Count,
+                        configuration.MaxRetryAttempts
+                    )
+                );
+
             if (
                 method.EffectiveAttempts(configuration.MaxRetryAttempts) is not int attempts
                 || attempts <= 1
@@ -80,6 +96,33 @@ internal sealed class RetryConfigurationAnalyzer(
         }
     }
 
+    private void ReportUnmatchedSelectors(
+        MethodRetryConfiguration policy,
+        OperationAnalysisContext context
+    )
+    {
+        foreach (var name in policy.Names)
+        {
+            if (name.Service is not { } service)
+                continue;
+
+            var (suggestion, isUnmatched) = contracts.CheckSelector(
+                service,
+                name.Method,
+                context.CancellationToken
+            );
+            if (isUnmatched && _reported.TryAdd(name.Location, 0))
+                context.ReportDiagnostic(
+                    Diagnostic.Create(
+                        DiagnosticDescriptors.UnmatchedRetrySelector,
+                        name.Location,
+                        name.Method is null ? service : $"{service}/{name.Method}",
+                        suggestion is null ? string.Empty : $"; use '{suggestion}'"
+                    )
+                );
+        }
+    }
+
     private RetryIssue? FindIssue(
         MethodRetryConfiguration policy,
         ChannelRetryConfiguration channel,
@@ -93,6 +136,8 @@ internal sealed class RetryConfigurationAnalyzer(
             cancellationToken.ThrowIfCancellationRequested();
             if (name.Service is null)
                 continue; // Default policies are checked at the call site.
+            if (contracts.CheckSelector(name.Service, name.Method, cancellationToken).IsUnmatched)
+                continue; // A policy that never applies cannot repeat an RPC.
             if (name.Method is { } rpc)
             {
                 var identity = new ProtoMethodIdentity(name.Service, rpc);

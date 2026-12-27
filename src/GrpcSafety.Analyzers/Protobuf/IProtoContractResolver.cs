@@ -12,6 +12,13 @@ internal interface IProtoContractResolver
         CancellationToken cancellationToken
     );
 
+    // Reports only selectors that certainly match no RPC. Other selectors may be valid.
+    (string? Suggestion, bool IsUnmatched) CheckSelector(
+        string service,
+        string? method,
+        CancellationToken cancellationToken
+    );
+
     ProtoService? FindService(string fullName, CancellationToken cancellationToken);
 
     (string FullName, ProtoService Service)? FindClientService(

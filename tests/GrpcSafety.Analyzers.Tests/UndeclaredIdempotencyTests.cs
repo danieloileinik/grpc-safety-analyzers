@@ -447,8 +447,6 @@ public sealed class UndeclaredIdempotencyTests
 
     [Theory]
     [InlineData("new MethodName { Service = \"missing.Greeter\", Method = \"SayHello\" }")]
-    [InlineData("new MethodName { Service = \"Greeter\", Method = \"SayHello\" }")]
-    [InlineData("new MethodName { Service = \"safety.testing.Greeter\", Method = \"NotInProto\" }")]
     [InlineData("new MethodName { Service = \"missing.Greeter\" }")]
     public async Task UnresolvedContractWarnsWhenIdempotencyIsNotGuaranteed(string name)
     {

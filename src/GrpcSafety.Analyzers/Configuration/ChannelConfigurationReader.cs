@@ -14,9 +14,11 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
     private readonly LiteralConfigurationReader _literals = new(symbols);
     private readonly TransportHandlerRecognizer _transports = new(symbols);
     private int? _maxRetryAttempts = 5;
+    private bool _usesDefaultLimit = true;
     private ImmutableArray<MethodRetryConfiguration> _methods = [];
 
-    public ChannelRetryConfiguration Configuration => new(_methods, _maxRetryAttempts);
+    public ChannelRetryConfiguration Configuration =>
+        new(_methods, _maxRetryAttempts, _usesDefaultLimit);
 
     public bool ReadOptions(IOperation operation, CancellationToken cancellationToken)
     {
@@ -77,6 +79,7 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
     {
         if (property == "MaxRetryAttempts")
         {
+            _usesDefaultLimit = false;
             if (IsNull(value))
             {
                 _maxRetryAttempts = null;
@@ -207,7 +210,7 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
             && field.Field.ContainingType.ToDisplayString()
                 == "Grpc.Net.Client.Configuration.MethodName"
         )
-            return new MethodNamePattern(null, null);
+            return new MethodNamePattern(null, null, operation.Syntax.GetLocation());
         var name = _literals.Read(
             operation,
             "Grpc.Net.Client.Configuration.MethodName",
@@ -231,10 +234,10 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
             return null;
         if (service is "" || method is "" || (method is not null && service is null))
             return null;
-        return new MethodNamePattern(service, method);
+        return new MethodNamePattern(service, method, operation.Syntax.GetLocation());
     }
 
-    private int? ReadAttempts(
+    private (int Count, Location Location)? ReadAttempts(
         IOperation operation,
         bool hedging,
         CancellationToken cancellationToken
@@ -247,7 +250,8 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
         );
         if (
             policy is null
-            || Constant(Property(policy, "MaxAttempts")) is not int attempts
+            || Property(policy, "MaxAttempts") is not { } limit
+            || Constant(limit) is not int attempts
             || attempts < 2
         )
             return null;
@@ -286,7 +290,7 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
             return null;
         }
 
-        return attempts;
+        return (attempts, limit.Syntax.GetLocation());
     }
 
     private static bool ValidStatusCodes(ImmutableArray<IOperation> codes)

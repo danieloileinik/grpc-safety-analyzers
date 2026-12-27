@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using GrpcSafety.Analyzers.Analysis;
@@ -31,6 +32,35 @@ internal sealed class ProtoContractResolver(ImmutableArray<AdditionalText> addit
                 ? rpc.Idempotency
                 : null;
         return RpcIdempotencyClassifier.Classify(method.Method, declaration, options);
+    }
+
+    public (string? Suggestion, bool IsUnmatched) CheckSelector(
+        string service,
+        string? method,
+        CancellationToken cancellationToken
+    )
+    {
+        var index = GetIndex(cancellationToken);
+        var contract = index.Find(service, out var unresolved);
+        if (unresolved)
+            return default;
+
+        if (contract is null)
+        {
+            // An unknown service may live in another contract, so only recognizable mistakes count.
+            var actual = index.SuggestService(service);
+            return actual is null
+                ? default
+                : (method is null ? actual : $"{actual}/{method}", true);
+        }
+
+        if (method is null || contract.Methods.ContainsKey(method))
+            return default;
+
+        var similar = contract.Methods.Keys.FirstOrDefault(name =>
+            name.Equals(method, StringComparison.OrdinalIgnoreCase) || name + "Async" == method
+        );
+        return (similar is null ? null : $"{service}/{similar}", true);
     }
 
     public ProtoService? FindService(string fullName, CancellationToken cancellationToken) =>
@@ -134,6 +164,26 @@ internal sealed class ProtoContractResolver(ImmutableArray<AdditionalText> addit
                 return (fullName, service);
 
             return null;
+        }
+
+        // Common mistakes are the C# namespace, a missing package and different letter case.
+        public string? SuggestService(string name)
+        {
+            var matches = _clients
+                .Where(client =>
+                    client.Value is { } fullName
+                    && (
+                        $"{client.Key.Namespace}.{client.Key.Service}" == name
+                        || client.Key.Service == name
+                        || fullName.Equals(name, StringComparison.OrdinalIgnoreCase)
+                    )
+                )
+                .Select(client => client.Value)
+                .Distinct()
+                .Take(2)
+                .ToArray();
+
+            return matches.Length == 1 ? matches[0] : null;
         }
 
         private static string DefaultNamespace(string package)

@@ -70,6 +70,20 @@ internal static class DiagnosticDescriptors
         "ServerCallContext.Deadline is DateTime.MaxValue when the caller sets no deadline. Shifting that value overflows or produces a non-UTC deadline that the gRPC client rejects."
     );
 
+    public static readonly DiagnosticDescriptor UnmatchedRetrySelector = Create(
+        DiagnosticIds.UnmatchedRetrySelector,
+        "gRPC method selector matches no RPC",
+        "The selector '{0}' matches no RPC in the known contracts{1}",
+        "A MethodConfig applies only to the proto package, service and method it names. A mistyped selector is ignored without an error."
+    );
+
+    public static readonly DiagnosticDescriptor CappedRetryAttempts = Create(
+        DiagnosticIds.CappedRetryAttempts,
+        "gRPC attempts exceed the channel limit",
+        "The policy requests {0} attempts, but the default channel limit is {1}",
+        "GrpcChannelOptions.MaxRetryAttempts defaults to 5 and silently lowers larger policy values. Set the limit explicitly."
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
@@ -81,6 +95,8 @@ internal static class DiagnosticDescriptors
         IgnoredCallOptions,
         ExpiredDeadline,
         ShiftedParentDeadline,
+        UnmatchedRetrySelector,
+        CappedRetryAttempts,
     ];
 
     private static DiagnosticDescriptor Create(
