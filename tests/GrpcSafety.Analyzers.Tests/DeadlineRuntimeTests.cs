@@ -63,6 +63,23 @@ public sealed class DeadlineRuntimeTests
     }
 
     [Fact]
+    public void ShiftingTheMissingParentDeadlineIsRejected()
+    {
+        // Arrange
+        using var channel = GrpcChannel.ForAddress("https://localhost");
+        var client = new Greeter.GreeterClient(channel);
+        var missingParentDeadline = DateTime.MaxValue;
+
+        // Act
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            client.SayHello(new HelloRequest(), deadline: missingParentDeadline.AddSeconds(-1))
+        );
+
+        // Assert
+        Assert.Contains("DateTimeKind.Utc", error.Message);
+    }
+
+    [Fact]
     public void NonUtcDeadlineIsRejectedBeforeTransport()
     {
         // Arrange

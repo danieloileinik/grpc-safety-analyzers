@@ -65,6 +65,10 @@ internal sealed class DeadlineResolver
         {
             { } known when known == DateTime.MinValue => DiagnosticDescriptors.ExpiredDeadline,
             { Kind: not DateTimeKind.Utc } => DiagnosticDescriptors.InvalidDeadlineKind,
+            null
+                when context is not null
+                    && _parentDeadlines.IsUnguardedShift(operation, context, cancellationToken) =>
+                DiagnosticDescriptors.ShiftedParentDeadline,
             null => CheckClock(operation, cancellationToken),
             _ => null,
         };
@@ -160,8 +164,11 @@ internal sealed class DeadlineResolver
                     invalidKind = true;
                     operation = instance;
                     break;
-                default:
+                // DateTimeOffset.MaxValue converts to a value that gRPC accepts.
+                case IFieldReferenceOperation { Field.IsStatic: true }:
                     return null;
+                default:
+                    return invalidKind ? DiagnosticDescriptors.InvalidDeadlineKind : null;
             }
         }
 

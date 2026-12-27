@@ -168,6 +168,40 @@ public sealed class InvalidDeadlineKindTests
     }
 
     [Theory]
+    [InlineData("at.DateTime", true)]
+    [InlineData("at.LocalDateTime", true)]
+    [InlineData("at.AddSeconds(5).DateTime", true)]
+    [InlineData("date.ToLocalTime()", true)]
+    [InlineData("time.GetUtcNow().DateTime.AddSeconds(5)", true)]
+    [InlineData("time.GetLocalNow().DateTime", true)]
+    [InlineData("at.UtcDateTime", false)]
+    [InlineData("time.GetUtcNow().UtcDateTime.AddSeconds(5)", false)]
+    [InlineData("DateTimeOffset.MaxValue.DateTime", false)]
+    [InlineData("date", false)]
+    public async Task ConversionFixesTheKindOfAnyValue(string deadline, bool reports)
+    {
+        // Arrange
+        var argument = reports ? $$"""{|#0:{{deadline}}|}""" : deadline;
+        var test = new GrpcAnalyzerTest
+        {
+            TestCode = GrpcTestSource.Wrap(
+                $"client.SayHello(new HelloRequest(), deadline: {argument});",
+                "Greeter.GreeterClient client, DateTimeOffset at, DateTime date, TimeProvider time"
+            ),
+        };
+        if (reports)
+            test.ExpectedDiagnostics.Add(
+                new DiagnosticResult(DiagnosticDescriptors.InvalidDeadlineKind).WithLocation(0)
+            );
+
+        // Act
+        var verification = test.RunAsync();
+
+        // Assert
+        await verification;
+    }
+
+    [Theory]
     [InlineData("DateTime.UtcNow.Add(timeout)")]
     [InlineData("DateTime.UtcNow - timeout")]
     [InlineData("DateTime.MinValue.Add(timeout)")]

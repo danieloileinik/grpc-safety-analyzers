@@ -63,6 +63,13 @@ internal static class DiagnosticDescriptors
         "The supplied deadline is at or before the current time, so the call can fail before it reaches the server."
     );
 
+    public static readonly DiagnosticDescriptor ShiftedParentDeadline = Create(
+        DiagnosticIds.ShiftedParentDeadline,
+        "Shifted parent deadline may be rejected",
+        "Check that the parent RPC has a deadline before shifting it",
+        "ServerCallContext.Deadline is DateTime.MaxValue when the caller sets no deadline. Shifting that value overflows or produces a non-UTC deadline that the gRPC client rejects."
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
@@ -73,6 +80,7 @@ internal static class DiagnosticDescriptors
         InvalidDeadlineKind,
         IgnoredCallOptions,
         ExpiredDeadline,
+        ShiftedParentDeadline,
     ];
 
     private static DiagnosticDescriptor Create(

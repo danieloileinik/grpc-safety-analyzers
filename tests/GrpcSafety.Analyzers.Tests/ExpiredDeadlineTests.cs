@@ -56,8 +56,6 @@ public sealed class ExpiredDeadlineTests
     [InlineData("DateTime.UtcNow.AddSeconds(offset)")]
     [InlineData("DateTimeOffset.Now.AddMinutes(1).UtcDateTime")]
     [InlineData("DateTime.UtcNow.AddMinutes(double.NaN)")]
-    [InlineData("context.Deadline.AddSeconds(-1)")]
-    [InlineData("context.Deadline - TimeSpan.FromSeconds(1)")]
     public async Task FutureOrUnknownValuesDoNotReport(string expression)
     {
         // Arrange

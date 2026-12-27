@@ -1,5 +1,7 @@
+using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
 namespace GrpcSafety.Analyzers.Semantics;
@@ -22,18 +24,7 @@ internal sealed class ParentDeadlineResolver(
             return false;
         operation = locals.Resolve(operation, cancellationToken);
 
-        if (
-            operation
-                is IPropertyReferenceOperation
-                {
-                    Property.Name: "Deadline",
-                    Instance: { } receiver
-                } property
-            && GrpcSymbols.Is(property.Property.ContainingType, symbols.ServerCallContext)
-            && locals.Resolve(receiver, cancellationToken) is IParameterReferenceOperation parameter
-            && SymbolEqualityComparer.Default.Equals(parameter.Parameter, context)
-            && locals.IsStable(context, cancellationToken)
-        )
+        if (IsParentDeadline(operation, context, cancellationToken))
             return true;
 
         if (time.TryGetShift(operation, cancellationToken, out var origin, out var sign))
@@ -69,6 +60,51 @@ internal sealed class ParentDeadlineResolver(
                 || IsInherited(comparison.RightOperand, context, cancellationToken, depth + 1)
             );
     }
+
+    // A parent without a deadline reports DateTime.MaxValue, which cannot be shifted safely.
+    public bool IsUnguardedShift(
+        IOperation operation,
+        IParameterSymbol context,
+        CancellationToken cancellationToken
+    )
+    {
+        var shifted = false;
+        for (var depth = 0; depth <= 32; depth++)
+        {
+            operation = locals.Resolve(operation, cancellationToken);
+            if (!time.TryGetShift(operation, cancellationToken, out var origin, out var sign))
+                break;
+
+            shifted |= sign is not 0;
+            operation = origin;
+        }
+
+        return shifted
+            && IsParentDeadline(operation, context, cancellationToken)
+            && !context.ContainingSymbol.DeclaringSyntaxReferences.Any(reference =>
+                reference
+                    .GetSyntax(cancellationToken)
+                    .DescendantNodes()
+                    .OfType<IdentifierNameSyntax>()
+                    .Any(name => name.Identifier.ValueText is "MaxValue")
+            );
+    }
+
+    private bool IsParentDeadline(
+        IOperation operation,
+        IParameterSymbol context,
+        CancellationToken cancellationToken
+    ) =>
+        operation
+            is IPropertyReferenceOperation
+            {
+                Property.Name: "Deadline",
+                Instance: { } receiver
+            } property
+        && GrpcSymbols.Is(property.Property.ContainingType, symbols.ServerCallContext)
+        && locals.Resolve(receiver, cancellationToken) is IParameterReferenceOperation parameter
+        && SymbolEqualityComparer.Default.Equals(parameter.Parameter, context)
+        && locals.IsStable(context, cancellationToken);
 
     private bool SameStableValue(
         IOperation first,

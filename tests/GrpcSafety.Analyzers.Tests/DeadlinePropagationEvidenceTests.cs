@@ -21,20 +21,7 @@ public sealed class DeadlinePropagationEvidenceTests
     [InlineData("", "context.Deadline")]
     [InlineData("ServerCallContext parent = context;", "parent.Deadline")]
     [InlineData("DateTime inherited = context.Deadline;", "inherited")]
-    [InlineData("", "context.Deadline.AddTicks(-1)")]
-    [InlineData("", "context.Deadline.AddSeconds(-2)")]
     [InlineData("", "context.Deadline.AddMinutes(0)")]
-    [InlineData("", "context.Deadline.AddMilliseconds(-1)")]
-    [InlineData("", "context.Deadline.AddDays(-1)")]
-    [InlineData("", "context.Deadline.AddMonths(-1)")]
-    [InlineData("", "context.Deadline.AddYears(-1)")]
-    [InlineData("const int offset = -1;", "context.Deadline.AddSeconds(offset)")]
-    [InlineData("", "context.Deadline.Subtract(TimeSpan.FromSeconds(1))")]
-    [InlineData("", "context.Deadline.Add(TimeSpan.FromSeconds(-1))")]
-    [InlineData("", "context.Deadline - TimeSpan.FromSeconds(1)")]
-    [InlineData("", "context.Deadline + TimeSpan.FromTicks(-1)")]
-    [InlineData("TimeSpan offset = TimeSpan.FromSeconds(1);", "context.Deadline - offset")]
-    [InlineData("", "context.Deadline - new TimeSpan(1L)")]
     [InlineData(
         "DateTime own = DateTime.UtcNow.AddSeconds(5);",
         "own < context.Deadline ? own : context.Deadline"
@@ -69,6 +56,77 @@ public sealed class DeadlinePropagationEvidenceTests
     }
 
     [Theory]
+    [InlineData("", "context.Deadline.AddTicks(-1)")]
+    [InlineData("", "context.Deadline.AddSeconds(-2)")]
+    [InlineData("", "context.Deadline.AddMilliseconds(-1)")]
+    [InlineData("", "context.Deadline.AddDays(-1)")]
+    [InlineData("", "context.Deadline.AddMonths(-1)")]
+    [InlineData("", "context.Deadline.AddYears(-1)")]
+    [InlineData("const int offset = -1;", "context.Deadline.AddSeconds(offset)")]
+    [InlineData("", "context.Deadline.Subtract(TimeSpan.FromSeconds(1))")]
+    [InlineData("", "context.Deadline.Add(TimeSpan.FromSeconds(-1))")]
+    [InlineData("", "context.Deadline - TimeSpan.FromSeconds(1)")]
+    [InlineData("", "context.Deadline + TimeSpan.FromTicks(-1)")]
+    [InlineData("TimeSpan offset = TimeSpan.FromSeconds(1);", "context.Deadline - offset")]
+    [InlineData("", "context.Deadline - new TimeSpan(1L)")]
+    public async Task GuardedEarlierParentDeadlineIsProtected(string setup, string deadline)
+    {
+        // Arrange
+        var source = GrpcHandlerSource.Wrap(
+            $"""
+            if (context.Deadline == DateTime.MaxValue) return Task.FromResult(new HelloReply());
+            {setup}
+            {GrpcTestSource.DirectClient}.SayHello(new HelloRequest(), deadline: {deadline});
+            """
+        );
+
+        // Act
+        var classification = await ClassifyAsync(source);
+
+        // Assert
+        Assert.Equal(ProtectionState.Protected, classification.DeadlinePropagation);
+        Assert.Equal(DiagnosticIds.MissingCancellationPropagation, classification.Diagnostic?.Id);
+    }
+
+    [Theory]
+    [InlineData("", "context.Deadline.AddTicks(-1)")]
+    [InlineData("", "context.Deadline.AddSeconds(-2)")]
+    [InlineData("", "context.Deadline.AddMilliseconds(-1)")]
+    [InlineData("", "context.Deadline.AddDays(-1)")]
+    [InlineData("", "context.Deadline.AddMonths(-1)")]
+    [InlineData("", "context.Deadline.AddYears(-1)")]
+    [InlineData("const int offset = -1;", "context.Deadline.AddSeconds(offset)")]
+    [InlineData("", "context.Deadline.Subtract(TimeSpan.FromSeconds(1))")]
+    [InlineData("", "context.Deadline.Add(TimeSpan.FromSeconds(-1))")]
+    [InlineData("", "context.Deadline - TimeSpan.FromSeconds(1)")]
+    [InlineData("", "context.Deadline + TimeSpan.FromTicks(-1)")]
+    [InlineData("TimeSpan offset = TimeSpan.FromSeconds(1);", "context.Deadline - offset")]
+    [InlineData("", "context.Deadline - new TimeSpan(1L)")]
+    [InlineData("", "context.Deadline.AddSeconds(1)")]
+    [InlineData("", "context.Deadline.AddSeconds(double.NaN)")]
+    [InlineData("", "context.Deadline.AddSeconds(double.NegativeInfinity)")]
+    [InlineData("", "context.Deadline + TimeSpan.FromSeconds(1)")]
+    [InlineData("", "context.Deadline - TimeSpan.FromSeconds(-1)")]
+    [InlineData(
+        "TimeSpan offset = TimeSpan.FromSeconds(request.Name.Length);",
+        "context.Deadline - offset"
+    )]
+    [InlineData("DateTime parent = context.Deadline;", "parent.AddSeconds(-1).AddMinutes(-1)")]
+    public async Task ShiftedParentDeadlineNeedsAGuard(string setup, string deadline)
+    {
+        // Arrange
+        var source = GrpcHandlerSource.Wrap(
+            $"{setup}\n{GrpcTestSource.DirectClient}.SayHello(new HelloRequest(), deadline: {deadline});"
+        );
+
+        // Act
+        var classification = await ClassifyAsync(source);
+
+        // Assert
+        Assert.Equal(DiagnosticIds.ShiftedParentDeadline, classification.Diagnostic?.Id);
+    }
+
+    [Theory]
     [InlineData("", "new CallOptions(deadline: context.Deadline)")]
     [InlineData("", "new CallOptions().WithDeadline(context.Deadline)")]
     [InlineData(
@@ -80,10 +138,6 @@ public sealed class DeadlinePropagationEvidenceTests
     [InlineData(
         "CallOptions options = new CallOptions();",
         "options.WithDeadline(context.Deadline)"
-    )]
-    [InlineData(
-        "DateTime deadline = context.Deadline.AddSeconds(-1); CallOptions options = new CallOptions(deadline: deadline);",
-        "options"
     )]
     [InlineData(
         "CallOptions first = new CallOptions(deadline: context.Deadline); CallOptions second = first;",
@@ -106,11 +160,6 @@ public sealed class DeadlinePropagationEvidenceTests
 
     [Theory]
     [InlineData("", "DateTime.UtcNow.AddSeconds(5)")]
-    [InlineData("", "context.Deadline.AddSeconds(1)")]
-    [InlineData("", "context.Deadline.AddSeconds(double.NaN)")]
-    [InlineData("", "context.Deadline.AddSeconds(double.NegativeInfinity)")]
-    [InlineData("", "context.Deadline + TimeSpan.FromSeconds(1)")]
-    [InlineData("", "context.Deadline - TimeSpan.FromSeconds(-1)")]
     [InlineData("DateTime deadline = context.Deadline; deadline = DateTime.MaxValue;", "deadline")]
     [InlineData(
         "DateTime deadline = DateTime.MaxValue; ref DateTime alias = ref deadline; alias = context.Deadline;",
