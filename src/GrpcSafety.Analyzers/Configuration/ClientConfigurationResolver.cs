@@ -12,21 +12,22 @@ internal sealed class ClientConfigurationResolver(
     ClientRegistrationIndex registrations
 ) : IClientConfigurationResolver
 {
+    private readonly INamedTypeSymbol? _clientFactory = symbols.Compilation.GetTypeByMetadataName(
+        "Grpc.Net.ClientFactory.GrpcClientFactory"
+    );
+    private readonly INamedTypeSymbol? _codeFirstFactory =
+        symbols.Compilation.GetTypeByMetadataName("ProtoBuf.Grpc.Client.GrpcClientFactory");
     private readonly INamedTypeSymbol? _providerExtensions =
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions"
         );
-    private readonly INamedTypeSymbol? _clientFactory = symbols.Compilation.GetTypeByMetadataName(
-        "Grpc.Net.ClientFactory.GrpcClientFactory"
-    );
-    private readonly ReadOnlyMemberResolver _members = new(symbols);
     private readonly InjectedClientResolver _injectedClients = new(symbols);
+    private readonly ReadOnlyMemberResolver _members = new(symbols);
 
     public ClientConfiguration Resolve(GrpcCall call, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var instance = ResolveReceiver(call.Invocation.Instance, cancellationToken);
-
         if (
             instance
                 is ILocalReferenceOperation
@@ -35,99 +36,84 @@ internal sealed class ClientConfigurationResolver(
             || (!call.IsCallInvoker && instance is IPropertyReferenceOperation)
         )
         {
-            var client = _injectedClients.FindClient(instance, cancellationToken);
-            if (
-                client is not null
-                && SymbolEqualityComparer.Default.Equals(
-                    client,
-                    call.Invocation.TargetMethod.ContainingType
-                )
-            )
-                return registrations.Resolve(client, cancellationToken);
-
-            return ClientConfiguration.Unresolved;
+            return
+                _injectedClients.FindClient(instance, cancellationToken) is { } injected
+                && SymbolEqualityComparer.Default.Equals(injected, call.ClientType)
+                ? registrations.Resolve(injected, cancellationToken)
+                : ClientConfiguration.Unresolved("the origin of the client is unknown");
         }
 
         if (call.IsCallInvoker)
             return ResolveInvoker(instance, cancellationToken);
-        if (
-            instance
-                is IInvocationOperation
-                {
-                    TargetMethod:
-                    {
-                        Name: "GetRequiredService" or "GetService",
-                        TypeArguments.Length: 1
-                    } resolution
-                }
-            && GrpcSymbols.Is(resolution.ContainingType, _providerExtensions)
-            && SymbolEqualityComparer.Default.Equals(
-                resolution.TypeArguments[0],
-                call.Invocation.TargetMethod.ContainingType
-            )
-        )
-            return registrations.Resolve(
-                call.Invocation.TargetMethod.ContainingType,
+        if (call.ClientType is not { } client)
+            return ClientConfiguration.Opaque("the type of the client is unknown");
+
+        return instance switch
+        {
+            IInvocationOperation
+            {
+                TargetMethod: { TypeArguments: { Length: 1 } types } factory
+            } source when SymbolEqualityComparer.Default.Equals(types[0], client) => ResolveFactory(
+                source,
+                factory.ReducedFrom ?? factory,
+                client,
                 cancellationToken
-            );
-
-        if (
-            instance
-                is IInvocationOperation
-                {
-                    TargetMethod: { Name: "CreateClient", TypeArguments.Length: 1 } factory
-                } named
-            && GrpcSymbols.DerivesFrom(factory.ContainingType, _clientFactory)
-            && SymbolEqualityComparer.Default.Equals(
-                factory.TypeArguments[0],
-                call.Invocation.TargetMethod.ContainingType
-            )
-        )
-            return registrations.ResolveNamed(
-                call.Invocation.TargetMethod.ContainingType,
-                named.Arguments[0].Value,
+            ),
+            IObjectCreationOperation { Initializer: null, Constructor: { } constructor } creation
+                when SymbolEqualityComparer.Default.Equals(creation.Type, client)
+                    && symbols.HasGeneratorAttribute(constructor) => ResolveTransport(
+                creation,
                 cancellationToken
-            );
+            ),
+            _ => ClientConfiguration.Opaque("the client is created in an unsupported way"),
+        };
+    }
 
-        if (
-            instance
-                is not IObjectCreationOperation
-                {
-                    Initializer: null,
-                    Constructor: { } constructor
-                } creation
-            || !SymbolEqualityComparer.Default.Equals(
-                creation.Type,
-                call.Invocation.TargetMethod.ContainingType
-            )
-            || !symbols.HasGeneratorAttribute(constructor)
-        )
-            return ClientConfiguration.Opaque;
+    private ClientConfiguration ResolveFactory(
+        IInvocationOperation source,
+        IMethodSymbol factory,
+        INamedTypeSymbol client,
+        CancellationToken cancellationToken
+    )
+    {
+        return factory.Name switch
+        {
+            "GetRequiredService"
+            or "GetService" when GrpcSymbols.Is(factory.ContainingType, _providerExtensions) =>
+                registrations.Resolve(client, cancellationToken),
+            "CreateClient" when GrpcSymbols.DerivesFrom(factory.ContainingType, _clientFactory) =>
+                registrations.ResolveNamed(client, source.Arguments[0].Value, cancellationToken),
+            "CreateGrpcService" when GrpcSymbols.Is(factory.ContainingType, _codeFirstFactory) =>
+                ResolveTransport(source, cancellationToken),
+            _ => ClientConfiguration.Opaque($"'{factory.Name}' returns an unknown client"),
+        };
+    }
 
-        var channel = creation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter?.Name is "channel"
-        );
-        if (channel is not null)
-            return ResolveChannel(
-                ResolveReceiver(channel.Value, cancellationToken),
-                cancellationToken
-            );
+    // Generated constructors and code-first factories accept either a channel or a call invoker.
+    private ClientConfiguration ResolveTransport(
+        IOperation source,
+        CancellationToken cancellationToken
+    )
+    {
+        foreach (var argument in source.ChildOperations.OfType<IArgumentOperation>())
+        {
+            var isInvoker = GrpcSymbols.Is(argument.Parameter?.Type, symbols.CallInvoker);
+            if (!isInvoker && !GrpcSymbols.Is(argument.Parameter?.Type, symbols.ChannelBase))
+                continue;
 
-        var invoker = creation.Arguments.FirstOrDefault(argument =>
-            argument.Parameter?.Name is "callInvoker"
-        );
-        return invoker is null
-            ? ClientConfiguration.Opaque
-            : ResolveInvoker(ResolveReceiver(invoker.Value, cancellationToken), cancellationToken);
+            var transport = ResolveReceiver(argument.Value, cancellationToken);
+            return isInvoker
+                ? ResolveInvoker(transport, cancellationToken)
+                : ResolveChannel(transport, cancellationToken);
+        }
+
+        return ClientConfiguration.Opaque("the client has no known channel");
     }
 
     private IOperation? ResolveReceiver(IOperation? operation, CancellationToken cancellationToken)
     {
         operation = UnwrapReceiver(operation);
-        if (operation is null)
-            return null;
-
-        return _members.Follow(operation, cancellationToken);
+        return operation is null ? null : _members.Follow(operation, cancellationToken);
     }
 
     private static IOperation? UnwrapReceiver(IOperation? operation)
@@ -159,7 +145,7 @@ internal sealed class ClientConfigurationResolver(
                 ResolveReceiver(invocation.Instance, cancellationToken),
                 cancellationToken
             )
-            : ClientConfiguration.Opaque;
+            : ClientConfiguration.Opaque("the call invoker may intercept calls");
     }
 
     private ClientConfiguration ResolveChannel(
@@ -175,7 +161,7 @@ internal sealed class ClientConfigurationResolver(
                 } invocation
             || !GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.Channel)
         )
-            return ClientConfiguration.Opaque;
+            return ClientConfiguration.Opaque("the origin of the channel is unknown");
 
         var options = invocation.Arguments.FirstOrDefault(argument =>
             GrpcSymbols.Is(argument.Parameter?.Type, symbols.ChannelOptions)
@@ -185,6 +171,6 @@ internal sealed class ClientConfigurationResolver(
         var reader = new ChannelConfigurationReader(symbols);
         return value is null || reader.ReadOptions(value, cancellationToken)
             ? new ClientConfiguration(true, ProtectionState.Unprotected, reader.Configuration)
-            : ClientConfiguration.Opaque;
+            : ClientConfiguration.Opaque(reader.Obstacle);
     }
 }

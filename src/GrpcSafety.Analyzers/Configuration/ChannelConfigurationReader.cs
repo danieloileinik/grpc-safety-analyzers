@@ -20,6 +20,9 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
     public ChannelRetryConfiguration Configuration =>
         new(_methods, _maxRetryAttempts, _usesDefaultLimit);
 
+    // Explains the last failed read.
+    public string Obstacle { get; private set; } = "the channel options are not a literal";
+
     public bool ReadOptions(IOperation operation, CancellationToken cancellationToken)
     {
         if (IsNull(operation))
@@ -76,6 +79,15 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
     }
 
     private bool Apply(string property, IOperation value, CancellationToken cancellationToken)
+    {
+        if (TryApply(property, value, cancellationToken))
+            return true;
+
+        Obstacle = $"the channel option '{property}' may limit calls or has a runtime value";
+        return false;
+    }
+
+    private bool TryApply(string property, IOperation value, CancellationToken cancellationToken)
     {
         if (property == "MaxRetryAttempts")
         {

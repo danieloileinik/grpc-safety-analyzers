@@ -37,11 +37,21 @@ internal sealed class GrpcSymbols(Compilation compilation)
         compilation.GetTypeByMetadataName("Grpc.Core.AsyncClientStreamingCall`2");
     public INamedTypeSymbol? AsyncDuplexStreamingCall { get; } =
         compilation.GetTypeByMetadataName("Grpc.Core.AsyncDuplexStreamingCall`2");
+    public INamedTypeSymbol? AsyncEnumerable { get; } =
+        compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1");
+    public INamedTypeSymbol? CallContext { get; } =
+        compilation.GetTypeByMetadataName("ProtoBuf.Grpc.CallContext");
+    public INamedTypeSymbol? ChannelBase { get; } =
+        compilation.GetTypeByMetadataName("Grpc.Core.ChannelBase");
     public INamedTypeSymbol? Channel { get; } =
         compilation.GetTypeByMetadataName("Grpc.Net.Client.GrpcChannel");
     public INamedTypeSymbol? ChannelOptions { get; } =
         compilation.GetTypeByMetadataName("Grpc.Net.Client.GrpcChannelOptions");
 
+    private INamedTypeSymbol? ServiceContractAttribute { get; } =
+        compilation.GetTypeByMetadataName("System.ServiceModel.ServiceContractAttribute");
+    private INamedTypeSymbol? CodeFirstServiceAttribute { get; } =
+        compilation.GetTypeByMetadataName("ProtoBuf.Grpc.Configuration.ServiceAttribute");
     private INamedTypeSymbol? GeneratedCodeAttribute { get; } =
         compilation.GetTypeByMetadataName("System.CodeDom.Compiler.GeneratedCodeAttribute");
 
@@ -54,10 +64,21 @@ internal sealed class GrpcSymbols(Compilation compilation)
             && SymbolEqualityComparer.Default.Equals(type?.OriginalDefinition, expected);
     }
 
-    public bool IsStreaming(ITypeSymbol call) =>
-        Is(call, AsyncServerStreamingCall)
-        || Is(call, AsyncClientStreamingCall)
-        || Is(call, AsyncDuplexStreamingCall);
+    public bool IsStreaming(IMethodSymbol method) =>
+        Is(method.ReturnType, AsyncServerStreamingCall)
+        || Is(method.ReturnType, AsyncClientStreamingCall)
+        || Is(method.ReturnType, AsyncDuplexStreamingCall)
+        || Is(method.ReturnType, AsyncEnumerable)
+        || method.Parameters.Any(parameter => Is(parameter.Type, AsyncEnumerable));
+
+    // Code-first contracts are interfaces, so the attribute is the only evidence of an RPC.
+    public bool IsCodeFirstService(ITypeSymbol? type) =>
+        type is { TypeKind: TypeKind.Interface }
+        && type.GetAttributes()
+            .Any(attribute =>
+                Is(attribute.AttributeClass, ServiceContractAttribute)
+                || Is(attribute.AttributeClass, CodeFirstServiceAttribute)
+            );
 
     public bool HasGeneratorAttribute(ISymbol symbol)
     {

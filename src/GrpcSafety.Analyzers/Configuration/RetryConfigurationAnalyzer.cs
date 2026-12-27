@@ -17,10 +17,6 @@ internal sealed class RetryConfigurationAnalyzer(
     IProtoContractResolver contracts
 )
 {
-    private readonly INamedTypeSymbol? _clientExtensions =
-        symbols.Compilation.GetTypeByMetadataName(
-            "Microsoft.Extensions.DependencyInjection.GrpcClientServiceExtensions"
-        );
     private readonly ConcurrentDictionary<Location, byte> _reported = new();
 
     public void Analyze(OperationAnalysisContext context)
@@ -42,9 +38,7 @@ internal sealed class RetryConfigurationAnalyzer(
                 configuration = reader.Configuration;
         }
         else if (
-            invocation.TargetMethod.Name is "AddGrpcClient"
-            && GrpcSymbols.Is(invocation.TargetMethod.ContainingType, _clientExtensions)
-            && invocation.TargetMethod.TypeArguments.Length == 1
+            registrations.IsRegistration(invocation.TargetMethod)
             && invocation.TargetMethod.TypeArguments[0] is INamedTypeSymbol client
         )
         {

@@ -6,7 +6,8 @@ internal readonly struct ClientConfiguration(
     bool isRegistrationResolved,
     ProtectionState contextPropagation,
     ChannelRetryConfiguration? retry = null,
-    bool suppressContextNotFoundErrors = false
+    bool suppressContextNotFoundErrors = false,
+    string? obstacle = null
 )
 {
     public bool IsRegistrationResolved { get; } = isRegistrationResolved;
@@ -14,7 +15,14 @@ internal readonly struct ClientConfiguration(
     public ChannelRetryConfiguration? Retry { get; } = retry;
     public bool SuppressContextNotFoundErrors { get; } = suppressContextNotFoundErrors;
 
-    public static ClientConfiguration Unresolved => default;
+    // Explains why the setup of the client could not be read.
+    public string? Obstacle { get; } = obstacle;
 
-    public static ClientConfiguration Opaque => new(true, ProtectionState.Unknown);
+    // No setup was found. Strict mode treats such a client as unprotected.
+    public static ClientConfiguration Unresolved(string obstacle) =>
+        new(false, ProtectionState.Unknown, obstacle: obstacle);
+
+    // A setup was found, but it can protect calls in a way that the analyzer cannot verify.
+    public static ClientConfiguration Opaque(string obstacle) =>
+        new(true, ProtectionState.Unknown, obstacle: obstacle);
 }

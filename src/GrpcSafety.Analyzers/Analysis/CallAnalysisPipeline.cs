@@ -53,7 +53,7 @@ internal sealed class CallAnalysisPipeline
         var protection =
             deadline.Protection is ProtectionState.Unprotected
             && !options.RequireStreamingDeadline
-            && _symbols.IsStreaming(call.Invocation.TargetMethod.ReturnType)
+            && _symbols.IsStreaming(call.Invocation.TargetMethod)
                 ? ProtectionState.Unknown
                 : deadline.Protection;
         var missingCancellation =
