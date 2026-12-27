@@ -1,5 +1,9 @@
 # GrpcSafety.Analyzers
 
+[![CI](https://github.com/danieloileinik/grpc-safety-analyzers/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/danieloileinik/grpc-safety-analyzers/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/nuget/v/GrpcSafety.Analyzers)](https://www.nuget.org/packages/GrpcSafety.Analyzers)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/danieloileinik/grpc-safety-analyzers/blob/main/LICENSE)
+
 Finds mistakes in C# gRPC clients while you type and build: missing deadlines,
 lost cancellation, leaked streams, and retry policies that are unsafe or never
 work.
@@ -211,6 +215,9 @@ dotnet tool restore && dotnet csharpier format .
 
 dotnet pack src/GrpcSafety.Analyzers --configuration Release --output artifacts/packages
 ```
+
+Pushing a tag that matches the package version, such as `v1.0.0`, publishes the
+package to nuget.org.
 
 ## License
 
