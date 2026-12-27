@@ -65,6 +65,9 @@ internal sealed class ClientConfigurationResolver(
                 creation,
                 cancellationToken
             ),
+            _ when call.IsCodeFirst => ClientConfiguration.Unresolved(
+                "the origin of the client is unknown"
+            ),
             _ => ClientConfiguration.Opaque("the client is created in an unsupported way"),
         };
     }
@@ -85,6 +88,9 @@ internal sealed class ClientConfigurationResolver(
                 registrations.ResolveNamed(client, source.Arguments[0].Value, cancellationToken),
             "CreateGrpcService" when GrpcSymbols.Is(factory.ContainingType, _codeFirstFactory) =>
                 ResolveTransport(source, cancellationToken),
+            _ when client.TypeKind is TypeKind.Interface => ClientConfiguration.Unresolved(
+                "the origin of the client is unknown"
+            ),
             _ => ClientConfiguration.Opaque($"'{factory.Name}' returns an unknown client"),
         };
     }

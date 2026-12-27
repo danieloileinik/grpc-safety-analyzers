@@ -27,7 +27,7 @@ internal sealed class RpcHandlerRecognizer(GrpcSymbols symbols)
             if (
                 current is IMethodSymbol method
                 && method.Parameters.FirstOrDefault(parameter =>
-                    GrpcSymbols.Is(parameter.Type, symbols.ServerCallContext)
+                    symbols.IsParentContext(parameter.Type)
                 )
                     is { } context
             )

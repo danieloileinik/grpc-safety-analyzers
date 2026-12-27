@@ -12,6 +12,8 @@ using Microsoft.CodeAnalysis.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using ProtoBuf.Grpc;
+using ProtoBuf.Grpc.ClientFactory;
 
 namespace GrpcSafety.Analyzers.Tests.TestSupport;
 
@@ -52,6 +54,15 @@ internal sealed class GrpcAnalyzerTest : CSharpAnalyzerTest<GrpcSafetyAnalyzer, 
             MetadataReference.CreateFromFile(typeof(IHttpClientBuilder).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(ILoggerFactory).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(IOptions<>).Assembly.Location),
+        ]);
+    }
+
+    public void AddCodeFirstReferences()
+    {
+        AddClientFactoryReferences();
+        TestState.AdditionalReferences.AddRange([
+            MetadataReference.CreateFromFile(typeof(CallContext).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(ServicesExtensions).Assembly.Location),
         ]);
     }
 

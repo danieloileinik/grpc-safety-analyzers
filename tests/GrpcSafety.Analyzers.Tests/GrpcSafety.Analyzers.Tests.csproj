@@ -18,6 +18,8 @@
     <PackageReference Include="Grpc.Net.ClientFactory" />
     <PackageReference Include="Grpc.AspNetCore.Server.ClientFactory" />
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <PackageReference Include="protobuf-net.Grpc" />
+    <PackageReference Include="protobuf-net.Grpc.ClientFactory" />
     <Protobuf Include="TestSupport/greeter.proto" GrpcServices="Both" />
     <None Update="TestSupport/greeter.proto" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

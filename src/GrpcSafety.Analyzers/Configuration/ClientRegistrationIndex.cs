@@ -68,7 +68,15 @@ internal sealed class ClientRegistrationIndex
         if (!_reader.IsAvailable)
             return NotFound();
 
+        // An interface without a client registration can be any service of the application.
         var map = GetMap(cancellationToken);
+        if (
+            client.TypeKind is TypeKind.Interface
+            && !map.Registrations.Any(item =>
+                SymbolEqualityComparer.Default.Equals(item.Client, client)
+            )
+        )
+            return NotFound();
         if (map.GlobalConflict is { } conflict)
             return ClientConfiguration.Opaque($"'{conflict}' can change every client");
         if (map.Conflicts.Contains(client))

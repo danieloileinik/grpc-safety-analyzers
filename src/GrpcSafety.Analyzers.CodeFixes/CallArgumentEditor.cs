@@ -15,16 +15,56 @@ internal static class CallArgumentEditor
         IInvocationOperation call,
         SemanticModel model,
         string parameterName,
-        ExpressionSyntax value
+        ExpressionSyntax value,
+        ExpressionSyntax? parentContext = null
     )
     {
+        var optionsType = model.Compilation.GetTypeByMetadataName("Grpc.Core.CallOptions");
+        var contextType = model.Compilation.GetTypeByMetadataName("ProtoBuf.Grpc.CallContext");
         var arguments = invocation.ArgumentList;
         var argument = call.Arguments.FirstOrDefault(item => item.Parameter?.Name == parameterName);
-        if (argument is { IsImplicit: true })
+        if (
+            contextType is not null
+            && FindArgument(call, contextType) is { } context
+            && !IsConvertedFrom(context.Value, optionsType)
+        )
         {
-            arguments = arguments.AddArguments(
-                SyntaxFactory.Argument(value).WithNameColon(SyntaxFactory.NameColon(parameterName))
-            );
+            // A code-first call takes the whole parent context or new call options.
+            var replacementContext =
+                parentContext
+                ?? SyntaxFactory.ObjectCreationExpression(
+                    OptionsTypeName(),
+                    SyntaxFactory.ArgumentList(
+                        SyntaxFactory.SingletonSeparatedList(NamedArgument(parameterName, value))
+                    ),
+                    null
+                );
+            if (context.IsImplicit)
+                arguments = arguments.AddArguments(
+                    NamedArgument(context.Parameter!.Name, replacementContext)
+                );
+            else if (
+                context.Syntax is ArgumentSyntax emptyArgument
+                && context.Value
+                    is IDefaultValueOperation
+                        or IConversionOperation
+                        {
+                            OperatorMethod: null,
+                            Operand: IDefaultValueOperation
+                        }
+            )
+                arguments = arguments.ReplaceNode(
+                    emptyArgument,
+                    emptyArgument.WithExpression(
+                        replacementContext.WithTriviaFrom(emptyArgument.Expression)
+                    )
+                );
+            else
+                return null;
+        }
+        else if (argument is { IsImplicit: true })
+        {
+            arguments = arguments.AddArguments(NamedArgument(parameterName, value));
         }
         else if (argument?.Syntax is ArgumentSyntax explicitArgument)
         {
@@ -35,12 +75,9 @@ internal static class CallArgumentEditor
         }
         else
         {
-            var callOptions = model.Compilation.GetTypeByMetadataName("Grpc.Core.CallOptions");
-            var options = call.Arguments.FirstOrDefault(item =>
-                item.Parameter is not null
-                && SymbolEqualityComparer.Default.Equals(item.Parameter.Type, callOptions)
-            );
-            if (options?.Syntax is not ArgumentSyntax optionsArgument)
+            var options = FindArgument(call, optionsType) ?? FindArgument(call, contextType);
+            // The deadline of a code-first context is nullable, but WithDeadline requires a value.
+            if (parentContext is not null || options?.Syntax is not ArgumentSyntax optionsArgument)
                 return null;
 
             var expression = optionsArgument.Expression;
@@ -78,12 +115,32 @@ internal static class CallArgumentEditor
             : null;
     }
 
+    private static IArgumentOperation? FindArgument(
+        IInvocationOperation call,
+        INamedTypeSymbol? type
+    ) =>
+        type is null
+            ? null
+            : call.Arguments.FirstOrDefault(item =>
+                SymbolEqualityComparer.Default.Equals(item.Parameter?.Type, type)
+            );
+
+    private static bool IsConvertedFrom(IOperation value, INamedTypeSymbol? type) =>
+        value is IConversionOperation { OperatorMethod: not null } conversion
+        && SymbolEqualityComparer.Default.Equals(conversion.Operand.Type, type);
+
+    private static ArgumentSyntax NamedArgument(string name, ExpressionSyntax value) =>
+        SyntaxFactory.Argument(value).WithNameColon(SyntaxFactory.NameColon(name));
+
+    private static TypeSyntax OptionsTypeName() =>
+        SyntaxFactory
+            .ParseTypeName("global::Grpc.Core.CallOptions")
+            .WithAdditionalAnnotations(Simplifier.Annotation);
+
     private static ExpressionSyntax AsReceiver(ExpressionSyntax expression)
     {
         var receiver = expression.WithoutTrivia();
-        var optionsType = SyntaxFactory
-            .ParseTypeName("global::Grpc.Core.CallOptions")
-            .WithAdditionalAnnotations(Simplifier.Annotation);
+        var optionsType = OptionsTypeName();
         return receiver switch
         {
             ImplicitObjectCreationExpressionSyntax creation =>

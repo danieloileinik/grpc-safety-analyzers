@@ -19,8 +19,16 @@ internal sealed class GrpcCallRecognizer(GrpcSymbols symbols)
                 || (parameter.Name is "deadline" && GrpcSymbols.IsNullableDateTime(parameter.Type))
             );
 
-        call = new GrpcCall(invocation, isCallInvoker);
-        return isCallInvoker || isGeneratedClientCall;
+        // Any interface can be a code-first contract. The origin of the client decides later.
+        var isCodeFirstCall =
+            symbols.CallContext is not null
+            && method.ContainingType.TypeKind is TypeKind.Interface
+            && method.Parameters.Any(parameter =>
+                GrpcSymbols.Is(parameter.Type, symbols.CallContext)
+            );
+
+        call = new GrpcCall(invocation, isCallInvoker, isCodeFirstCall);
+        return isCallInvoker || isGeneratedClientCall || isCodeFirstCall;
     }
 
     // Expression trees, such as mock setups, describe calls without running them.

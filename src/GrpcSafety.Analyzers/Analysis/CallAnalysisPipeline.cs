@@ -44,6 +44,9 @@ internal sealed class CallAnalysisPipeline
     )
     {
         var configuration = _clientConfigurations.Resolve(call, cancellationToken);
+        if (call.IsCodeFirst && !configuration.IsRegistrationResolved)
+            return default; // The interface may belong to a service in the same process.
+
         var enclosing = _handlers.FindEnclosingSymbol(call, cancellationToken);
         var parent = _handlers.FindContext(enclosing, cancellationToken);
         var inheritedDeadline = ResolveInheritedDeadline(configuration, enclosing, parent, options);

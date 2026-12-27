@@ -101,10 +101,29 @@ internal sealed class ParentDeadlineResolver(
                 Property.Name: "Deadline",
                 Instance: { } receiver
             } property
-        && GrpcSymbols.Is(property.Property.ContainingType, symbols.ServerCallContext)
-        && locals.Resolve(receiver, cancellationToken) is IParameterReferenceOperation parameter
+        && (
+            symbols.IsParentContext(property.Property.ContainingType)
+            || GrpcSymbols.Is(property.Property.ContainingType, symbols.CallOptions)
+        )
+        && SkipContextWrapper(locals.Resolve(receiver, cancellationToken), cancellationToken)
+            is IParameterReferenceOperation parameter
         && SymbolEqualityComparer.Default.Equals(parameter.Parameter, context)
         && locals.IsStable(context, cancellationToken);
+
+    // A code-first context exposes the same deadline through its options and server context.
+    private IOperation SkipContextWrapper(
+        IOperation receiver,
+        CancellationToken cancellationToken
+    ) =>
+        receiver
+            is IPropertyReferenceOperation
+            {
+                Property.Name: "CallOptions" or "ServerCallContext",
+                Instance: { } context
+            } wrapper
+        && GrpcSymbols.Is(wrapper.Property.ContainingType, symbols.CallContext)
+            ? locals.Resolve(context, cancellationToken)
+            : receiver;
 
     private bool SameStableValue(
         IOperation first,

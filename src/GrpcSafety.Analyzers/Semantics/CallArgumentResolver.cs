@@ -11,6 +11,14 @@ internal sealed class CallArgumentResolver(GrpcSymbols symbols, LocalValueResolv
     public CallArguments Resolve(GrpcCall call, CancellationToken cancellationToken)
     {
         var arguments = call.Invocation.Arguments;
+        if (call.IsCodeFirst)
+        {
+            var context = arguments.First(argument =>
+                GrpcSymbols.Is(argument.Parameter?.Type, symbols.CallContext)
+            );
+            return ResolveContext(context.Value, cancellationToken);
+        }
+
         var options = arguments.FirstOrDefault(argument =>
             GrpcSymbols.Is(argument.Parameter?.Type, symbols.CallOptions)
         );
@@ -22,6 +30,34 @@ internal sealed class CallArgumentResolver(GrpcSymbols symbols, LocalValueResolv
                 true
             )
             : ResolveOptions(options.Value, cancellationToken);
+    }
+
+    // A code-first call context wraps call options or a cancellation token.
+    private CallArguments ResolveContext(IOperation context, CancellationToken cancellationToken)
+    {
+        var missing = default(CallArgument);
+        switch (locals.Resolve(context, cancellationToken))
+        {
+            case IDefaultValueOperation:
+            case IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null }:
+            case IFieldReferenceOperation { Field: { Name: "Default", IsStatic: true } field }
+                when GrpcSymbols.Is(field.ContainingType, symbols.CallContext):
+                return new CallArguments(missing, missing, true, context);
+            case IConversionOperation { OperatorMethod: not null, Operand: var source }
+                when GrpcSymbols.Is(source.Type, symbols.CancellationToken):
+                return new CallArguments(missing, new CallArgument(source), true, context);
+            case IConversionOperation { OperatorMethod: not null, Operand: var source }
+                when GrpcSymbols.Is(source.Type, symbols.CallOptions):
+                return ResolveOptions(source, cancellationToken);
+            case IObjectCreationOperation { Initializer: null } creation
+                when creation.Arguments.FirstOrDefault(argument =>
+                    GrpcSymbols.Is(argument.Parameter?.Type, symbols.CallOptions)
+                )
+                    is { } options:
+                return ResolveOptions(options.Value, cancellationToken);
+            default:
+                return new CallArguments(null, null, false, context);
+        }
     }
 
     private CallArguments ResolveOptions(IOperation options, CancellationToken cancellationToken)

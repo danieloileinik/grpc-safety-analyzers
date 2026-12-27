@@ -65,7 +65,10 @@ internal sealed class InjectedClientResolver(GrpcSymbols symbols)
     )
     {
         return parameter.Type is INamedTypeSymbol type
-            && GrpcSymbols.DerivesFrom(type, symbols.ClientBase)
+            && (
+                GrpcSymbols.DerivesFrom(type, symbols.ClientBase)
+                || symbols.CallContext is not null && type.TypeKind is TypeKind.Interface
+            )
             && (
                 parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor }
                 || parameter

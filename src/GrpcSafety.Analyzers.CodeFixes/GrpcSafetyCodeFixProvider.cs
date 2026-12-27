@@ -100,6 +100,7 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
     {
         var isCancellation = diagnostic.Id is DiagnosticIds.MissingCancellationPropagation;
         ExpressionSyntax? value;
+        ExpressionSyntax? parentContext = null;
         string title;
         if (
             diagnostic.Properties.TryGetValue(DiagnosticProperties.DeadlineSeconds, out var seconds)
@@ -129,6 +130,19 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
                     parent,
                     isCancellation ? "CancellationToken" : "Deadline"
                 );
+            if (
+                parent is not null
+                && model
+                    .GetSpeculativeTypeInfo(
+                        invocation.SpanStart,
+                        parent,
+                        SpeculativeBindingOption.BindAsExpression
+                    )
+                    .Type?.Name
+                    is "CallContext"
+            )
+                parentContext = isCancellation ? null : parent;
+
             title = isCancellation
                 ? "Propagate the parent RPC cancellation token"
                 : "Propagate the parent RPC deadline";
@@ -141,7 +155,8 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
                 call,
                 model,
                 isCancellation ? "cancellationToken" : "deadline",
-                value
+                value,
+                parentContext
             )
                 is { } replacement
         )

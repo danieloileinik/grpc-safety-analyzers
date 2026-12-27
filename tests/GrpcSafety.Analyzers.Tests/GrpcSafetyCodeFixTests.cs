@@ -395,6 +395,79 @@ public sealed class GrpcSafetyCodeFixTests
         Assert.Empty(await AnalyzeAsync(updated));
     }
 
+    [Theory]
+    [InlineData("", "", "context: new CallOptions(deadline: DateTime.UtcNow.AddSeconds(30))")]
+    [InlineData("", ", default", ", new CallOptions(deadline: DateTime.UtcNow.AddSeconds(30))")]
+    [InlineData(
+        "",
+        ", new CallOptions()",
+        ", new CallOptions().WithDeadline(DateTime.UtcNow.AddSeconds(30))"
+    )]
+    [InlineData("", ", CallContext.Default", null)]
+    [InlineData(", CallContext parent", "", "context: parent")]
+    [InlineData(", CallContext parent", ", default", ", parent")]
+    [InlineData(
+        ", CallContext parent",
+        ", new CallOptions(deadline: parent.Deadline)",
+        "new CallOptions(deadline: parent.Deadline).WithCancellationToken(parent.CancellationToken)"
+    )]
+    [InlineData(", CallContext parent", ", new CallOptions()", null)]
+    [InlineData(
+        ", ServerCallContext parent",
+        "",
+        "context: new CallOptions(deadline: parent.Deadline)"
+    )]
+    public async Task CodeFirstFixCompilesAndResolvesItsDiagnostic(
+        string parameters,
+        string arguments,
+        string? expected
+    )
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var document = await CreateDocumentAsync(
+            workspace,
+            $$"""
+            using System;
+            using System.Threading.Tasks;
+            using Grpc.Core;
+            using Grpc.Net.Client;
+            using GrpcSafety.Analyzers.Tests.Fixtures;
+            using ProtoBuf.Grpc;
+            using ProtoBuf.Grpc.Client;
+
+            public interface IEcho
+            {
+                ValueTask<HelloReply> PingAsync(HelloRequest request, CallContext context = default);
+            }
+
+            public static class Caller
+            {
+                public static void Send(HelloRequest request{{parameters}})
+                {
+                    var client = GrpcChannel.ForAddress("https://localhost").CreateGrpcService<IEcho>();
+                    client.PingAsync(request{{arguments}});
+                }
+            }
+            """
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+
+        // Act
+        var updated = await ApplyFixAsync(document, diagnostic);
+
+        // Assert
+        if (expected is null)
+        {
+            Assert.Null(updated);
+            return;
+        }
+
+        Assert.NotNull(updated);
+        Assert.Contains(expected, (await updated.GetTextAsync()).ToString());
+        Assert.DoesNotContain(await AnalyzeAsync(updated), result => result.Id == diagnostic.Id);
+    }
+
     private static async Task<Document?> ApplyFixAsync(Document document, Diagnostic diagnostic)
     {
         var fixes = new List<CodeAction>();
@@ -423,6 +496,7 @@ public sealed class GrpcSafetyCodeFixTests
     )
     {
         var test = new GrpcAnalyzerTest();
+        test.AddCodeFirstReferences();
         var references = await test.ReferenceAssemblies.ResolveAsync(
             LanguageNames.CSharp,
             CancellationToken.None

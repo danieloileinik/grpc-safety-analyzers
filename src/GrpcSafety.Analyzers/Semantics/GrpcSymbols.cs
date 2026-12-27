@@ -50,10 +50,6 @@ internal sealed class GrpcSymbols(Compilation compilation)
     public INamedTypeSymbol? ChannelOptions { get; } =
         compilation.GetTypeByMetadataName("Grpc.Net.Client.GrpcChannelOptions");
 
-    private INamedTypeSymbol? ServiceContractAttribute { get; } =
-        compilation.GetTypeByMetadataName("System.ServiceModel.ServiceContractAttribute");
-    private INamedTypeSymbol? CodeFirstServiceAttribute { get; } =
-        compilation.GetTypeByMetadataName("ProtoBuf.Grpc.Configuration.ServiceAttribute");
     private INamedTypeSymbol? GeneratedCodeAttribute { get; } =
         compilation.GetTypeByMetadataName("System.CodeDom.Compiler.GeneratedCodeAttribute");
 
@@ -73,15 +69,6 @@ internal sealed class GrpcSymbols(Compilation compilation)
         || Is(method.ReturnType, AsyncEnumerable)
         || method.Parameters.Any(parameter => Is(parameter.Type, AsyncEnumerable));
 
-    // Code-first contracts are interfaces, so the attribute is the only evidence of an RPC.
-    public bool IsCodeFirstService(ITypeSymbol? type) =>
-        type is { TypeKind: TypeKind.Interface }
-        && type.GetAttributes()
-            .Any(attribute =>
-                Is(attribute.AttributeClass, ServiceContractAttribute)
-                || Is(attribute.AttributeClass, CodeFirstServiceAttribute)
-            );
-
     public bool HasGeneratorAttribute(ISymbol symbol)
     {
         return symbol
@@ -92,6 +79,9 @@ internal sealed class GrpcSymbols(Compilation compilation)
                 && attribute.ConstructorArguments[0].Value is "grpc_csharp_plugin"
             );
     }
+
+    public bool IsParentContext(ITypeSymbol type) =>
+        Is(type, ServerCallContext) || Is(type, CallContext);
 
     public static bool DerivesFrom(INamedTypeSymbol? type, INamedTypeSymbol? expected)
     {
