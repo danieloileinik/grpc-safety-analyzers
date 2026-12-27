@@ -27,6 +27,7 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             DiagnosticIds.InvalidDeadlineKind,
             DiagnosticIds.IgnoredCallOptions,
             DiagnosticIds.BlockingCall,
+            DiagnosticIds.UnreachableCancellationHandler,
         ];
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
@@ -48,6 +49,20 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             if (diagnostic.Id is DiagnosticIds.IgnoredCallOptions)
             {
                 RegisterOptionsAssignment(context, diagnostic, root, node, model);
+                continue;
+            }
+
+            if (diagnostic.Id is DiagnosticIds.UnreachableCancellationHandler)
+            {
+                if (CancellationHandlerRewriter.Rewrite(node, model) is var (clause, handler))
+                    RegisterReplacement(
+                        context,
+                        diagnostic,
+                        root,
+                        clause,
+                        handler,
+                        "Catch RpcException with StatusCode.Cancelled"
+                    );
                 continue;
             }
 

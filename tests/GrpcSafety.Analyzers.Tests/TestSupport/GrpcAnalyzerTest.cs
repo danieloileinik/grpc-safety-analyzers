@@ -5,6 +5,7 @@ using Grpc.AspNetCore.ClientFactory;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Grpc.Net.ClientFactory;
+using Grpc.Net.Compression;
 using GrpcSafety.Analyzers.Tests.Fixtures;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Testing;
@@ -38,6 +39,7 @@ internal sealed class GrpcAnalyzerTest : CSharpAnalyzerTest<GrpcSafetyAnalyzer, 
         TestState.AdditionalReferences.AddRange([
             MetadataReference.CreateFromFile(typeof(ClientBase).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(GrpcChannel).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(GzipCompressionProvider).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(IMessage).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(Greeter).Assembly.Location),
         ]);

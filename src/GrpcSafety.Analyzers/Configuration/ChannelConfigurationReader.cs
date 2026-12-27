@@ -16,6 +16,7 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
     private readonly TransportHandlerRecognizer _transports = new(symbols);
     private int? _maxRetryAttempts = 5;
     private bool _usesDefaultLimit = true;
+    private bool _mayThrowOperationCanceled;
     private bool _hasObstacle;
     private ImmutableArray<MethodRetryConfiguration> _methods = [];
     private readonly ImmutableArray<(
@@ -25,7 +26,7 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
     )>.Builder _problems = ImmutableArray.CreateBuilder<(DiagnosticDescriptor, Location, string)>();
 
     public ChannelConfiguration Configuration =>
-        new(_methods, _maxRetryAttempts, _usesDefaultLimit);
+        new(_methods, _maxRetryAttempts, _usesDefaultLimit, _mayThrowOperationCanceled);
 
     // Mistakes that are certain even when other options cannot be read.
     public ImmutableArray<(DiagnosticDescriptor Rule, Location Location, string Reason)> Problems =>
@@ -118,6 +119,12 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
             return true;
         }
 
+        if (property == "ThrowOperationCanceledOnCancellation")
+        {
+            _mayThrowOperationCanceled = Constant(value) is not false;
+            return true;
+        }
+
         if (property == "HttpHandler")
             return _transports.IsTransport(value, cancellationToken);
         if (property != "ServiceConfig")
@@ -149,7 +156,6 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
                 or "ServiceProvider"
                 or "DisposeHttpClient"
                 or "DisableResolverServiceConfig"
-                or "ThrowOperationCanceledOnCancellation"
                 or "InitialReconnectBackoff"
                 or "MaxReconnectBackoff"
                 or "HttpVersion"

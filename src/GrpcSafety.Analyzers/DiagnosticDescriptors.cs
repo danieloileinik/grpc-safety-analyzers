@@ -129,6 +129,13 @@ internal static class DiagnosticDescriptors
         "A MethodConfig applies only to the RPCs in its Names collection. Use MethodName.Default to cover every RPC."
     );
 
+    public static readonly DiagnosticDescriptor UnreachableCancellationHandler = Create(
+        DiagnosticIds.UnreachableCancellationHandler,
+        "Cancellation handler never catches gRPC errors",
+        "gRPC reports cancellation as RpcException, so this handler does not run",
+        "A cancelled or expired call throws RpcException unless GrpcChannelOptions.ThrowOperationCanceledOnCancellation is set."
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
@@ -148,6 +155,7 @@ internal static class DiagnosticDescriptors
         UnresolvedClientSetup,
         InvalidRetryPolicy,
         NamelessMethodConfig,
+        UnreachableCancellationHandler,
     ];
 
     private static DiagnosticDescriptor Create(

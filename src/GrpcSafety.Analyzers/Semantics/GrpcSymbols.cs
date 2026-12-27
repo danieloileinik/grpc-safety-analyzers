@@ -62,6 +62,12 @@ internal sealed class GrpcSymbols(Compilation compilation)
             && SymbolEqualityComparer.Default.Equals(type?.OriginalDefinition, expected);
     }
 
+    public bool IsCallObject(ITypeSymbol? type) =>
+        Is(type, AsyncUnaryCall)
+        || Is(type, AsyncServerStreamingCall)
+        || Is(type, AsyncClientStreamingCall)
+        || Is(type, AsyncDuplexStreamingCall);
+
     public bool IsStreaming(IMethodSymbol method) =>
         Is(method.ReturnType, AsyncServerStreamingCall)
         || Is(method.ReturnType, AsyncClientStreamingCall)

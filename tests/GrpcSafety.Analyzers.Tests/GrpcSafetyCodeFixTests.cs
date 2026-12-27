@@ -468,6 +468,63 @@ public sealed class GrpcSafetyCodeFixTests
         Assert.DoesNotContain(await AnalyzeAsync(updated), result => result.Id == diagnostic.Id);
     }
 
+    [Theory]
+    [InlineData(
+        "catch (OperationCanceledException) { }",
+        "catch (RpcException exception) when (exception.StatusCode == StatusCode.Cancelled)"
+    )]
+    [InlineData(
+        "catch (OperationCanceledException e) when (e.Message is null || token.IsCancellationRequested) { }",
+        "catch (RpcException e) when (e.StatusCode == StatusCode.Cancelled && (e.Message is null || token.IsCancellationRequested))"
+    )]
+    [InlineData(
+        "catch (OperationCanceledException e) when (e.CancellationToken == token) { }",
+        null
+    )]
+    [InlineData("catch (OperationCanceledException) { int exception = 1; _ = exception; }", null)]
+    public async Task CancellationHandlerFixCatchesTheRpcException(string handler, string? expected)
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var document = await CreateDocumentAsync(
+            workspace,
+            $$"""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Grpc.Core;
+            using Grpc.Net.Client;
+            using GrpcSafety.Analyzers.Tests.Fixtures;
+
+            public static class Caller
+            {
+                public static async Task RunAsync(HelloRequest request, DateTime deadline, CancellationToken token)
+                {
+                    var client = {{GrpcTestSource.DirectClient}};
+                    try { await client.SayHelloAsync(request, deadline: deadline, cancellationToken: token); }
+                    {{handler}}
+                }
+            }
+            """
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+
+        // Act
+        var updated = await ApplyFixAsync(document, diagnostic);
+
+        // Assert
+        Assert.Equal(DiagnosticIds.UnreachableCancellationHandler, diagnostic.Id);
+        if (expected is null)
+        {
+            Assert.Null(updated);
+            return;
+        }
+
+        Assert.NotNull(updated);
+        Assert.Contains(expected, (await updated.GetTextAsync()).ToString());
+        Assert.Empty(await AnalyzeAsync(updated));
+    }
+
     private static async Task<Document?> ApplyFixAsync(Document document, Diagnostic diagnostic)
     {
         var fixes = new List<CodeAction>();

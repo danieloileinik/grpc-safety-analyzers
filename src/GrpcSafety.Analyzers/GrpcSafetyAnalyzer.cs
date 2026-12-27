@@ -38,6 +38,12 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                 contracts
             );
             start.RegisterOperationAction(retryConfigurations.Analyze, OperationKind.Invocation);
+            var cancellationHandlers = new CancellationHandlerAnalyzer(
+                symbols,
+                recognizer,
+                new ClientConfigurationResolver(symbols, registrations)
+            );
+            start.RegisterOperationAction(cancellationHandlers.Analyze, OperationKind.Try);
             start.RegisterOperationAction(
                 operation => AnalyzeDiscardedOptions(operation, symbols),
                 OperationKind.ExpressionStatement
