@@ -36,6 +36,14 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
     private readonly INamedTypeSymbol? _factoryOptions = symbols.Compilation.GetTypeByMetadataName(
         "Grpc.Net.ClientFactory.GrpcClientFactoryOptions"
     );
+    private readonly INamedTypeSymbol? _httpFactoryOptions =
+        symbols.Compilation.GetTypeByMetadataName(
+            "Microsoft.Extensions.Http.HttpClientFactoryOptions"
+        );
+    private readonly INamedTypeSymbol? _httpServiceExtensions =
+        symbols.Compilation.GetTypeByMetadataName(
+            "Microsoft.Extensions.DependencyInjection.HttpClientFactoryServiceCollectionExtensions"
+        );
     private readonly INamedTypeSymbol? _services = symbols.Compilation.GetTypeByMetadataName(
         "Microsoft.Extensions.DependencyInjection.IServiceCollection"
     );
@@ -82,6 +90,7 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
         foreach (var tree in symbols.Compilation.SyntaxTrees)
         {
             var model = symbols.Compilation.GetSemanticModel(tree);
+            bool? mentionsServices = null;
             foreach (
                 var syntax in tree.GetRoot(cancellationToken)
                     .DescendantNodes()
@@ -91,6 +100,8 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
                 cancellationToken.ThrowIfCancellationRequested();
                 if (
                     !MayChangeRegistrations(syntax)
+                    || IsCommonCollectionCall(syntax)
+                        && !(mentionsServices ??= MentionsServices(tree, cancellationToken))
                     || model.GetOperation(syntax, cancellationToken)
                         is not IInvocationOperation call
                 )
@@ -105,17 +116,14 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
                 {
                     map.Add(method.TypeArguments[0], syntax);
                 }
-                else if (ConfiguresFactoryOptions(call))
+                else if (
+                    ConfiguresEveryClient(call, cancellationToken)
+                    || ChangesServiceCollection(call)
+                        && !TryAddConflicts(map, call, cancellationToken)
+                )
                 {
                     map.HasGlobalConflict = true;
                     return map;
-                }
-                else if (ChangesServiceCollection(call))
-                {
-                    foreach (var type in method.TypeArguments)
-                        map.Add(type, null);
-                    foreach (var argument in call.Arguments)
-                        map.AddConflicts(argument.Value);
                 }
             }
         }
@@ -402,8 +410,12 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
 
         return name?.Identifier.ValueText
             is "AddGrpcClient"
+                or "AddOptions"
+                or "AddOptionsWithValidateOnStart"
                 or "Configure"
                 or "ConfigureAll"
+                or "ConfigureHttpClientDefaults"
+                or "ConfigureOptions"
                 or "PostConfigure"
                 or "PostConfigureAll"
                 or "Add"
@@ -419,14 +431,146 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
                 or "RemoveAll";
     }
 
-    private bool ConfiguresFactoryOptions(IInvocationOperation invocation)
+    // Lists and strings share these names, so most files can be skipped without binding.
+    private static bool IsCommonCollectionCall(InvocationExpressionSyntax invocation) =>
+        invocation.Expression
+            is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Add" or "Replace" };
+
+    private static bool MentionsServices(SyntaxTree tree, CancellationToken cancellationToken)
+    {
+        var source = tree.GetText(cancellationToken).ToString();
+
+        return source.Contains("Services")
+            || source.Contains("ServiceCollection")
+            || source.Contains("ServiceDescriptor");
+    }
+
+    // These calls can add a deadline, an interceptor or a handler to any registered client.
+    private bool ConfiguresEveryClient(
+        IInvocationOperation invocation,
+        CancellationToken cancellationToken
+    )
     {
         var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
-        return method.Name is "Configure" or "ConfigureAll" or "PostConfigure" or "PostConfigureAll"
-            && GrpcSymbols.Is(method.ContainingType, _optionsExtensions)
-            && invocation.TargetMethod.TypeArguments.Any(type =>
-                GrpcSymbols.Is(type, _factoryOptions)
+        if (GrpcSymbols.Is(method.ContainingType, _httpServiceExtensions))
+            return method.Name is "ConfigureHttpClientDefaults"
+                && !HasNeutralDefaults(invocation, cancellationToken);
+
+        return GrpcSymbols.Is(method.ContainingType, _optionsExtensions)
+            && (
+                method.Name is "ConfigureOptions"
+                    ? ConfiguresFactoryOptions(invocation)
+                    : invocation.TargetMethod.TypeArguments.Any(IsFactoryOptions)
             );
+    }
+
+    private bool HasNeutralDefaults(
+        IInvocationOperation invocation,
+        CancellationToken cancellationToken
+    ) =>
+        invocation
+            .Arguments.Where(argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)
+            .All(argument =>
+                _locals.ResolveLambda(argument.Value, cancellationToken) is { } lambda
+                && lambda
+                    .Body.Descendants()
+                    .OfType<IParameterReferenceOperation>()
+                    .Where(reference => GrpcSymbols.Is(reference.Type, _builder))
+                    .All(reference => HasNeutralChain(reference, cancellationToken))
+            );
+
+    private bool HasNeutralChain(IOperation start, CancellationToken cancellationToken)
+    {
+        var terminal = start;
+        while (FluentParent(terminal) is { } next)
+        {
+            if (!IsNeutral(next, cancellationToken))
+                return false;
+
+            terminal = next;
+        }
+
+        return terminal.Parent is IExpressionStatementOperation or IReturnOperation;
+    }
+
+    // The setup class may be a type argument, a typeof expression or an instance.
+    private bool ConfiguresFactoryOptions(IInvocationOperation invocation)
+    {
+        var setup =
+            invocation.TargetMethod.TypeArguments.FirstOrDefault()
+            ?? invocation
+                .Arguments.Select(argument => LocalValueResolver.Unwrap(argument.Value))
+                .Select(value => value is ITypeOfOperation type ? type.TypeOperand : value?.Type)
+                .LastOrDefault();
+
+        return setup is null or { SpecialType: SpecialType.System_Object }
+            || setup.Name is "Type"
+            || setup.AllInterfaces.Any(IsFactoryOptionsSetup);
+    }
+
+    private bool IsFactoryOptions(ITypeSymbol type) =>
+        GrpcSymbols.Is(type, _factoryOptions) || GrpcSymbols.Is(type, _httpFactoryOptions);
+
+    private bool IsFactoryOptionsSetup(ITypeSymbol type) =>
+        type
+            is INamedTypeSymbol
+            {
+                Name: "IConfigureOptions" or "IConfigureNamedOptions" or "IPostConfigureOptions",
+                TypeArguments: { Length: 1 } arguments
+            }
+        && IsFactoryOptions(arguments[0]);
+
+    // A service that only consumes the client does not compete with its registration.
+    private bool TryAddConflicts(
+        RegistrationMap map,
+        IInvocationOperation invocation,
+        CancellationToken cancellationToken
+    )
+    {
+        var types = invocation.TargetMethod.TypeArguments.Concat(
+            invocation.Arguments.SelectMany(argument =>
+                FindDescribedTypes(argument.Value, cancellationToken)
+            )
+        );
+        foreach (var type in types)
+        {
+            if (IsFactoryOptionsSetup(type))
+                return false;
+
+            map.Add(type, null);
+        }
+
+        return true;
+    }
+
+    private IEnumerable<ITypeSymbol> FindDescribedTypes(
+        IOperation operation,
+        CancellationToken cancellationToken
+    )
+    {
+        var value = _locals.Resolve(operation, cancellationToken);
+
+        return value switch
+        {
+            ITypeOfOperation type => [type.TypeOperand],
+            IInvocationOperation call
+                when GrpcSymbols.Is(call.TargetMethod.ContainingType, _serviceDescriptor) =>
+                call.TargetMethod.TypeArguments.Concat(FindIn(call.Arguments.Select(a => a.Value))),
+            IObjectCreationOperation creation
+                when GrpcSymbols.Is(creation.Type, _serviceDescriptor) => FindIn(
+                creation.Arguments.Select(a => a.Value)
+            ),
+            IArrayCreationOperation { Initializer: { } items } => FindIn(items.ElementValues),
+            ICollectionExpressionOperation items => FindIn(items.Elements),
+            IConditionalOperation { WhenFalse: { } whenFalse } choice => FindIn([
+                choice.WhenTrue,
+                whenFalse,
+            ]),
+            _ => [],
+        };
+
+        IEnumerable<ITypeSymbol> FindIn(IEnumerable<IOperation> values) =>
+            values.SelectMany(item => FindDescribedTypes(item, cancellationToken));
     }
 
     private bool ChangesServiceCollection(IInvocationOperation invocation)
@@ -467,24 +611,6 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
         {
             // Null represents a duplicate or an explicit competing registration.
             Registrations[type] = Registrations.ContainsKey(type) ? null : registration;
-        }
-
-        public void AddConflicts(IOperation operation, int depth = 0)
-        {
-            if (depth > 32)
-            {
-                HasGlobalConflict = true;
-                return;
-            }
-
-            if (operation is ITypeOfOperation typeOf)
-                Add(typeOf.TypeOperand, null);
-            if (operation is IInvocationOperation invocation)
-                foreach (var type in invocation.TargetMethod.TypeArguments)
-                    Add(type, null);
-
-            foreach (var child in operation.ChildOperations)
-                AddConflicts(child, depth + 1);
         }
     }
 
