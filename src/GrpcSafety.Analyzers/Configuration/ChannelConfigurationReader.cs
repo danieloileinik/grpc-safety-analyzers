@@ -17,7 +17,7 @@ internal sealed class ChannelConfigurationReader(GrpcSymbols symbols)
     private bool _usesDefaultLimit = true;
     private ImmutableArray<MethodRetryConfiguration> _methods = [];
 
-    public ChannelRetryConfiguration Configuration =>
+    public ChannelConfiguration Configuration =>
         new(_methods, _maxRetryAttempts, _usesDefaultLimit);
 
     // Explains the last failed read.

@@ -22,7 +22,7 @@ internal sealed class RetryConfigurationAnalyzer(
     public void Analyze(OperationAnalysisContext context)
     {
         var invocation = (IInvocationOperation)context.Operation;
-        ChannelRetryConfiguration? configuration = null;
+        ChannelConfiguration? configuration = null;
         if (
             invocation.TargetMethod.Name is "ForAddress"
             && GrpcSymbols.Is(invocation.TargetMethod.ContainingType, symbols.Channel)
@@ -44,7 +44,7 @@ internal sealed class RetryConfigurationAnalyzer(
         {
             configuration = registrations
                 .ResolveRegistration(invocation, client, context.CancellationToken)
-                .Retry;
+                .Channel;
         }
 
         if (configuration is null || configuration.MaxRetryAttempts is <= 1)
@@ -119,7 +119,7 @@ internal sealed class RetryConfigurationAnalyzer(
 
     private RetryIssue? FindIssue(
         MethodRetryConfiguration policy,
-        ChannelRetryConfiguration channel,
+        ChannelConfiguration channel,
         int attempts,
         GrpcSafetyOptions options,
         CancellationToken cancellationToken

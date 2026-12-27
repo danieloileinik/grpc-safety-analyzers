@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace GrpcSafety.Analyzers.Configuration;
 
-internal sealed class ChannelRetryConfiguration(
+internal sealed class ChannelConfiguration(
     ImmutableArray<MethodRetryConfiguration> methods,
     int? maxRetryAttempts,
     bool usesDefaultLimit

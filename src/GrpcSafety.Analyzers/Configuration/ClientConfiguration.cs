@@ -5,14 +5,14 @@ namespace GrpcSafety.Analyzers.Configuration;
 internal readonly struct ClientConfiguration(
     bool isRegistrationResolved,
     ProtectionState contextPropagation,
-    ChannelRetryConfiguration? retry = null,
+    ChannelConfiguration? channel = null,
     bool suppressContextNotFoundErrors = false,
     string? obstacle = null
 )
 {
     public bool IsRegistrationResolved { get; } = isRegistrationResolved;
     public ProtectionState ContextPropagation { get; } = contextPropagation;
-    public ChannelRetryConfiguration? Retry { get; } = retry;
+    public ChannelConfiguration? Channel { get; } = channel;
     public bool SuppressContextNotFoundErrors { get; } = suppressContextNotFoundErrors;
 
     // Explains why the setup of the client could not be read.

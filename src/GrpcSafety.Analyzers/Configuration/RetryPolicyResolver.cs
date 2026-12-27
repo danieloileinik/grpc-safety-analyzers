@@ -18,7 +18,7 @@ internal sealed class RetryPolicyResolver(GrpcSymbols symbols, IProtoContractRes
         CancellationToken cancellationToken
     )
     {
-        var channel = configuration.Retry;
+        var channel = configuration.Channel;
         if (channel is null)
             return RetrySafety.Unknown;
         if (channel.MaxRetryAttempts is <= 1)
