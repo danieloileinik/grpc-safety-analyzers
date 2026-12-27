@@ -27,6 +27,11 @@ internal sealed class GrpcAnalyzerTest : CSharpAnalyzerTest<GrpcSafetyAnalyzer, 
     public GrpcAnalyzerTest()
     {
         ReferenceAssemblies = SharedReferences;
+        // Informational rules have dedicated tests that enable them again.
+        DisabledDiagnostics.AddRange([
+            DiagnosticIds.UnboundedChildDeadline,
+            DiagnosticIds.UnresolvedClientSetup,
+        ]);
 
         TestState.AdditionalReferences.AddRange([
             MetadataReference.CreateFromFile(typeof(ClientBase).Assembly.Location),

@@ -54,6 +54,48 @@ internal sealed class TimeExpressionResolver(GrpcSymbols symbols)
         return true;
     }
 
+    // Finds the clock behind a relative time, for example UtcNow in UtcNow.AddSeconds(5).
+    public IOperation? FindClock(IOperation operation, CancellationToken cancellationToken)
+    {
+        for (var depth = 0; depth <= 32; depth++)
+        {
+            operation = symbols.Locals.Resolve(operation, cancellationToken);
+            if (TryGetShift(operation, cancellationToken, out var origin, out _))
+            {
+                operation = origin;
+                continue;
+            }
+
+            switch (operation)
+            {
+                case IPropertyReferenceOperation
+                {
+                    Property: { IsStatic: true, Name: "Now" or "Today" or "UtcNow" } property
+                } when IsDate(property.ContainingType):
+                case IInvocationOperation
+                {
+                    TargetMethod: { Name: "GetUtcNow" or "GetLocalNow" } method
+                } when GrpcSymbols.DerivesFrom(method.ContainingType, symbols.TimeProvider):
+                    return operation;
+                case IPropertyReferenceOperation { Instance: { } instance } part
+                    when IsDate(part.Property.ContainingType) && IsDate(part.Type):
+                    operation = instance;
+                    break;
+                case IInvocationOperation
+                {
+                    Instance: { } instance,
+                    TargetMethod: { Name: "ToUniversalTime" or "ToLocalTime" } conversion
+                } when IsDate(conversion.ContainingType):
+                    operation = instance;
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        return null;
+    }
+
     public double? DurationTicks(IOperation? expression, CancellationToken cancellationToken)
     {
         if (expression is null)

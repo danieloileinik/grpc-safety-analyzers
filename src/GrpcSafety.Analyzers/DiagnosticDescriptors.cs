@@ -84,6 +84,36 @@ internal static class DiagnosticDescriptors
         "GrpcChannelOptions.MaxRetryAttempts defaults to 5 and silently lowers larger policy values. Set the limit explicitly."
     );
 
+    public static readonly DiagnosticDescriptor ReusedDeadline = Create(
+        DiagnosticIds.ReusedDeadline,
+        "gRPC deadline is computed once and reused",
+        "Compute the deadline for each gRPC call",
+        "A deadline is an absolute time. A value stored in a static member or before an endless loop expires, and every later call fails."
+    );
+
+    public static readonly DiagnosticDescriptor BlockingCall = Create(
+        DiagnosticIds.BlockingCall,
+        "Blocking gRPC call in an async function",
+        "Await '{0}' instead of blocking the thread",
+        "A blocking unary call holds a thread pool thread until the server replies."
+    );
+
+    public static readonly DiagnosticDescriptor UnboundedChildDeadline = Create(
+        DiagnosticIds.UnboundedChildDeadline,
+        "Child gRPC deadline ignores the parent deadline",
+        "This deadline can outlive the parent RPC",
+        "Use the earlier of the parent deadline and the timeout of the call, so downstream services see the remaining time.",
+        DiagnosticSeverity.Info
+    );
+
+    public static readonly DiagnosticDescriptor UnresolvedClientSetup = Create(
+        DiagnosticIds.UnresolvedClientSetup,
+        "gRPC client setup is not analyzed",
+        "This call has no deadline, and its client setup is not analyzed because {0}",
+        "The client may add a deadline in a way that the analyzer cannot verify, so missing protection is not reported.",
+        DiagnosticSeverity.Info
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
@@ -97,23 +127,20 @@ internal static class DiagnosticDescriptors
         ShiftedParentDeadline,
         UnmatchedRetrySelector,
         CappedRetryAttempts,
+        ReusedDeadline,
+        BlockingCall,
+        UnboundedChildDeadline,
+        UnresolvedClientSetup,
     ];
 
     private static DiagnosticDescriptor Create(
         string id,
         string title,
         string message,
-        string description
+        string description,
+        DiagnosticSeverity severity = DiagnosticSeverity.Warning
     )
     {
-        return new DiagnosticDescriptor(
-            id,
-            title,
-            message,
-            Category,
-            DiagnosticSeverity.Warning,
-            true,
-            description
-        );
+        return new DiagnosticDescriptor(id, title, message, Category, severity, true, description);
     }
 }

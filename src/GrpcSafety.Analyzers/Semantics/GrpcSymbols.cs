@@ -11,6 +11,8 @@ internal sealed class GrpcSymbols(Compilation compilation)
         compilation.GetTypeByMetadataName("Grpc.Core.ServerCallContext");
     public INamedTypeSymbol? DateTimeOffset { get; } =
         compilation.GetTypeByMetadataName("System.DateTimeOffset");
+    public INamedTypeSymbol? TimeProvider { get; } =
+        compilation.GetTypeByMetadataName("System.TimeProvider");
     public INamedTypeSymbol? TimeSpan { get; } =
         compilation.GetTypeByMetadataName("System.TimeSpan");
     public INamedTypeSymbol? Expression { get; } =

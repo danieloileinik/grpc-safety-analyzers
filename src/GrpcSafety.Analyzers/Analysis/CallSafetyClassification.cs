@@ -9,7 +9,8 @@ internal readonly struct CallSafetyClassification(
     DiagnosticDescriptor? diagnostic,
     Location? diagnosticLocation,
     int? parentContextPosition,
-    RetryIssue? retryIssue
+    RetryIssue? retryIssue,
+    string? obstacle
 )
 {
     public ProtectionState Deadline { get; } = deadline;
@@ -19,4 +20,5 @@ internal readonly struct CallSafetyClassification(
     public Location? DiagnosticLocation { get; } = diagnosticLocation;
     public int? ParentContextPosition { get; } = parentContextPosition;
     public RetryIssue? RetryIssue { get; } = retryIssue;
+    public string? Obstacle { get; } = obstacle;
 }

@@ -72,18 +72,25 @@ internal sealed class DeadlineResolver
             null => CheckClock(operation, cancellationToken),
             _ => null,
         };
-        if (problem is not null && value is not null)
-        {
-            var expression =
-                call.Invocation.Syntax.Span.Contains(value.Syntax.Span)
-                && value.Syntax.SyntaxTree == call.Invocation.Syntax.SyntaxTree
-                    ? value.Syntax
-                    : arguments.Options?.Syntax ?? call.Invocation.Syntax;
+        var clock =
+            problem is null && date is null ? _time.FindClock(operation, cancellationToken) : null;
+        if (
+            clock is not null
+            && DeadlineReuseDetector.IsReused(call.Invocation.Syntax, clock.Syntax)
+        )
+            problem = DiagnosticDescriptors.ReusedDeadline;
+
+        var expression =
+            value is not null
+            && value.Syntax.SyntaxTree == call.Invocation.Syntax.SyntaxTree
+            && call.Invocation.Syntax.Span.Contains(value.Syntax.Span)
+                ? value.Syntax
+                : arguments.Options?.Syntax ?? call.Invocation.Syntax;
+        if (problem is not null)
             return new DeadlineEvidence(
                 ProtectionState.Unknown,
                 (problem, expression.GetLocation())
             );
-        }
 
         if (
             date is not null
@@ -92,7 +99,10 @@ internal sealed class DeadlineResolver
         )
             return new DeadlineEvidence(ProtectionState.Protected);
 
-        return default;
+        return new DeadlineEvidence(
+            ProtectionState.Unknown,
+            unboundedChild: clock is null || context is null ? null : expression.GetLocation()
+        );
     }
 
     // Never consult the analyzer host's wall clock. Only follow clock-relative expressions.

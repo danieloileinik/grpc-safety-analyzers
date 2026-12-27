@@ -11,7 +11,9 @@ internal static class CallSafetyClassifier
         RetrySafety retry,
         bool missingCancellation = false,
         (DiagnosticDescriptor Rule, Location Location)? deadlineProblem = null,
-        int? parentContextPosition = null
+        int? parentContextPosition = null,
+        Location? unboundedChildDeadline = null,
+        string? obstacle = null
     )
     {
         var deadline = (explicitDeadline, inheritedDeadline) switch
@@ -44,6 +46,10 @@ internal static class CallSafetyClassifier
                 (_, _, ProtectionState.Unprotected, true) =>
                     DiagnosticDescriptors.RetryWithoutDeadline,
                 (_, _, ProtectionState.Unprotected, _) => DiagnosticDescriptors.MissingDeadline,
+                _ when unboundedChildDeadline is not null =>
+                    DiagnosticDescriptors.UnboundedChildDeadline,
+                _ when obstacle is not null && explicitDeadline is ProtectionState.Unprotected =>
+                    DiagnosticDescriptors.UnresolvedClientSetup,
                 _ => null,
             };
 
@@ -52,9 +58,15 @@ internal static class CallSafetyClassifier
             deadlinePropagation,
             retry.State,
             diagnostic,
-            deadlineProblem?.Location,
+            deadlineProblem?.Location
+                ?? (
+                    diagnostic == DiagnosticDescriptors.UnboundedChildDeadline
+                        ? unboundedChildDeadline
+                        : null
+                ),
             parentContextPosition,
-            retry.RetryIssue
+            retry.RetryIssue,
+            obstacle
         );
     }
 }

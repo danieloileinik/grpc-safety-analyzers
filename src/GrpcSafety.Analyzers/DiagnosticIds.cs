@@ -13,4 +13,8 @@ internal static class DiagnosticIds
     public const string ShiftedParentDeadline = "GRPC009";
     public const string UnmatchedRetrySelector = "GRPC010";
     public const string CappedRetryAttempts = "GRPC011";
+    public const string ReusedDeadline = "GRPC012";
+    public const string BlockingCall = "GRPC013";
+    public const string UnboundedChildDeadline = "GRPC014";
+    public const string UnresolvedClientSetup = "GRPC015";
 }

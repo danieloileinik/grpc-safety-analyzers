@@ -50,7 +50,7 @@ public sealed class MissingDeadlinePropagationTests
     public async Task NestedFunctionsRemainInHandlerScope(string body)
     {
         // Arrange
-        var call = $"{{|#0:{GrpcTestSource.DirectClient}.SayHello(new HelloRequest())|}}";
+        var call = $"{{|#0:{GrpcTestSource.DirectClient}.SayHelloAsync(new HelloRequest())|}}";
         var test = new GrpcAnalyzerTest
         {
             TestCode = GrpcHandlerSource.Wrap(body.Replace("CALL", call)),

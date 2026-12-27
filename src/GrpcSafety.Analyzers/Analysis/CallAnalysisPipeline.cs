@@ -77,7 +77,11 @@ internal sealed class CallAnalysisPipeline
             retry,
             missingCancellation,
             deadline.Problem,
-            parentContextPosition
+            parentContextPosition,
+            configuration.ContextPropagation is ProtectionState.Unprotected
+                ? deadline.UnboundedChild
+                : null,
+            configuration.Obstacle
         );
     }
 

@@ -36,7 +36,7 @@ public sealed class ProjectReferenceTests
     [InlineData("default", "GRPC003,GRPC004", true)]
     [InlineData("specific", "GRPC003,GRPC004", true)]
     [InlineData("method", "GRPC004")]
-    [InlineData("field", "")]
+    [InlineData("field", "GRPC015")]
     public async Task SourceAndMetadataReferencesProduceTheSameDiagnostics(
         string scenario,
         string expected,

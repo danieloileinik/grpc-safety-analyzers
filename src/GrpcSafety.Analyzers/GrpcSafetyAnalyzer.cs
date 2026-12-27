@@ -31,6 +31,7 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
             var registrations = new ClientRegistrationIndex(symbols);
             var contracts = new ProtoContractResolver(start.Options.AdditionalFiles);
             var pipeline = new CallAnalysisPipeline(symbols, contracts, registrations);
+            var blockingCalls = new BlockingCallDetector(symbols);
             var retryConfigurations = new RetryConfigurationAnalyzer(
                 symbols,
                 registrations,
@@ -80,13 +81,28 @@ public sealed class GrpcSafetyAnalyzer : DiagnosticAnalyzer
                             Diagnostic.Create(
                                 diagnostic,
                                 classification.DiagnosticLocation ?? location,
-                                properties
+                                properties,
+                                diagnostic.Id is DiagnosticIds.UnresolvedClientSetup
+                                    ? [classification.Obstacle]
+                                    : null
                             )
                         );
                     }
 
                     if (classification.RetryIssue is { } issue)
                         operation.ReportDiagnostic(issue.CreateDiagnostic(location));
+
+                    if (
+                        blockingCalls.FindAlternative(call, operation.CancellationToken) is
+                        { } alternative
+                    )
+                        operation.ReportDiagnostic(
+                            Diagnostic.Create(
+                                DiagnosticDescriptors.BlockingCall,
+                                location,
+                                alternative
+                            )
+                        );
                 },
                 OperationKind.Invocation
             );
