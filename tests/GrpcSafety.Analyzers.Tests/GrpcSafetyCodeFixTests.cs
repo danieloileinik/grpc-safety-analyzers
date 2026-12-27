@@ -579,6 +579,72 @@ public sealed class GrpcSafetyCodeFixTests
         Assert.Empty(await AnalyzeAsync(updated));
     }
 
+    [Theory]
+    [InlineData(
+        "var call = client.ListHello(request, options);",
+        DiagnosticIds.UndisposedStream,
+        "using var call = client.ListHello(request, options);"
+    )]
+    [InlineData(
+        "AsyncServerStreamingCall<HelloReply> call = client.ListHello(request, options);",
+        DiagnosticIds.UndisposedStream,
+        "using AsyncServerStreamingCall<HelloReply> call = client.ListHello(request, options);"
+    )]
+    [InlineData(
+        "switch (1) { case 1: var call = client.ListHello(request, options); break; }",
+        DiagnosticIds.UndisposedStream,
+        null
+    )]
+    [InlineData("client.ListHello(request, options);", DiagnosticIds.UndisposedStream, null)]
+    [InlineData(
+        "using var call = client.UploadHello(options);\n        // Wait\n        var reply = await call;",
+        DiagnosticIds.IncompleteRequestStream,
+        "        // Wait\n        await call.RequestStream.CompleteAsync();\n        var reply = await call;"
+    )]
+    [InlineData(
+        "using var call = client.UploadHello(options);\n        if (await call.ResponseAsync is null) { }",
+        DiagnosticIds.IncompleteRequestStream,
+        null
+    )]
+    public async Task StreamingCallFixFinishesTheCall(string body, string id, string? expected)
+    {
+        // Arrange
+        using var workspace = new AdhocWorkspace();
+        var document = await CreateDocumentAsync(
+            workspace,
+            $$"""
+            using System.Threading.Tasks;
+            using Grpc.Core;
+            using GrpcSafety.Analyzers.Tests.Fixtures;
+
+            public static class Caller
+            {
+                public static async Task RunAsync(Greeter.GreeterClient client, HelloRequest request, CallOptions options)
+                {
+                    await Task.Yield();
+                    {{body}}
+                }
+            }
+            """
+        );
+        var diagnostic = Assert.Single(await AnalyzeAsync(document));
+
+        // Act
+        var updated = await ApplyFixAsync(document, diagnostic);
+
+        // Assert
+        Assert.Equal(id, diagnostic.Id);
+        if (expected is null)
+        {
+            Assert.Null(updated);
+            return;
+        }
+
+        Assert.NotNull(updated);
+        Assert.Contains(expected, (await updated.GetTextAsync()).ToString());
+        Assert.Empty(await AnalyzeAsync(updated));
+    }
+
     private static async Task<Document?> ApplyFixAsync(Document document, Diagnostic diagnostic)
     {
         var fixes = new List<CodeAction>();

@@ -21,4 +21,6 @@ internal static class DiagnosticIds
     public const string NamelessMethodConfig = "GRPC017";
     public const string UnreachableCancellationHandler = "GRPC018";
     public const string UnforwardedCancellation = "GRPC019";
+    public const string UndisposedStream = "GRPC020";
+    public const string IncompleteRequestStream = "GRPC021";
 }

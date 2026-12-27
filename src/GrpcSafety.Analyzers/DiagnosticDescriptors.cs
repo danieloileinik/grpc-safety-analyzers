@@ -144,6 +144,20 @@ internal static class DiagnosticDescriptors
         DiagnosticSeverity.Info
     );
 
+    public static readonly DiagnosticDescriptor UndisposedStream = Create(
+        DiagnosticIds.UndisposedStream,
+        "Streaming gRPC call is not disposed",
+        "Dispose this streaming call to stop the server when the client stops reading",
+        "A server keeps streaming until the call completes or the client disposes it."
+    );
+
+    public static readonly DiagnosticDescriptor IncompleteRequestStream = Create(
+        DiagnosticIds.IncompleteRequestStream,
+        "Client stream is never completed",
+        "Call 'CompleteAsync' on the request stream before awaiting the response",
+        "The server waits for more messages until the client completes the request stream, so the response never arrives."
+    );
+
     public static ImmutableArray<DiagnosticDescriptor> All { get; } =
     [
         MissingDeadline,
@@ -165,6 +179,8 @@ internal static class DiagnosticDescriptors
         NamelessMethodConfig,
         UnreachableCancellationHandler,
         UnforwardedCancellation,
+        UndisposedStream,
+        IncompleteRequestStream,
     ];
 
     private static DiagnosticDescriptor Create(

@@ -29,6 +29,8 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
             DiagnosticIds.BlockingCall,
             DiagnosticIds.UnreachableCancellationHandler,
             DiagnosticIds.UnforwardedCancellation,
+            DiagnosticIds.UndisposedStream,
+            DiagnosticIds.IncompleteRequestStream,
         ];
 
     public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
@@ -63,6 +65,32 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
                         clause,
                         handler,
                         "Catch RpcException with StatusCode.Cancelled"
+                    );
+                continue;
+            }
+
+            if (diagnostic.Id is DiagnosticIds.UndisposedStream)
+            {
+                if (StreamDeclarationEditor.AddUsing(node) is var (declaration, disposed))
+                    RegisterReplacement(
+                        context,
+                        diagnostic,
+                        root,
+                        declaration,
+                        disposed,
+                        "Dispose the call with a using declaration"
+                    );
+                continue;
+            }
+
+            if (diagnostic.Id is DiagnosticIds.IncompleteRequestStream)
+            {
+                if (StreamDeclarationEditor.CompleteStream(root, node) is { } completed)
+                    RegisterChange(
+                        context,
+                        diagnostic,
+                        completed,
+                        "Complete the request stream before awaiting the response"
                     );
                 continue;
             }
@@ -455,15 +483,19 @@ public sealed class GrpcSafetyCodeFixProvider : CodeFixProvider
         SyntaxNode original,
         SyntaxNode replacement,
         string title
+    ) => RegisterChange(context, diagnostic, root.ReplaceNode(original, replacement), title);
+
+    private static void RegisterChange(
+        CodeFixContext context,
+        Diagnostic diagnostic,
+        SyntaxNode root,
+        string title
     )
     {
         context.RegisterCodeFix(
             CodeAction.Create(
                 title,
-                _ =>
-                    Task.FromResult(
-                        context.Document.WithSyntaxRoot(root.ReplaceNode(original, replacement))
-                    ),
+                _ => Task.FromResult(context.Document.WithSyntaxRoot(root)),
                 diagnostic.Id
             ),
             diagnostic

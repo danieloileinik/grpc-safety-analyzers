@@ -15,3 +15,5 @@ GRPC016 | GrpcSafety | Warning | gRPC rejects the retry configuration
 GRPC017 | GrpcSafety | Warning | gRPC method configuration has no names
 GRPC018 | GrpcSafety | Warning | Cancellation handler never catches gRPC errors
 GRPC019 | GrpcSafety | Info | RPC cancellation is not forwarded
+GRPC020 | GrpcSafety | Warning | Streaming gRPC call is not disposed
+GRPC021 | GrpcSafety | Warning | Client stream is never completed
