@@ -46,13 +46,30 @@ internal sealed class LocalValueResolver(Compilation compilation)
     )
     {
         operation = Unwrap(operation)!;
-        if (operation is not ILocalReferenceOperation)
+        if (operation is not (ILocalReferenceOperation or IMemberReferenceOperation))
             return operation;
 
         HashSet<ISymbol> visited = [with(SymbolEqualityComparer.Default)];
-        while (operation is ILocalReferenceOperation reference && visited.Count < 32)
+        while (visited.Count < 32)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (operation is IMemberReferenceOperation { Member: var member })
+            {
+                // A readonly reference can still expose mutable state, so only plain values are followed.
+                if (
+                    operation.Type
+                        is not ({ IsValueType: true } or { SpecialType: SpecialType.System_String })
+                    || !visited.Add(member)
+                    || ReadStaticInitializer(member, cancellationToken) is not { } initial
+                )
+                    break;
+
+                operation = initial;
+                continue;
+            }
+
+            if (operation is not ILocalReferenceOperation reference)
+                break;
             if (
                 !visited.Add(reference.Local)
                 || !IsStable(reference.Local, cancellationToken)
@@ -71,6 +88,42 @@ internal sealed class LocalValueResolver(Compilation compilation)
         }
 
         return operation;
+    }
+
+    // Returns the only value a static readonly member can hold.
+    public IOperation? ReadStaticInitializer(ISymbol member, CancellationToken cancellationToken)
+    {
+        if (
+            member
+                is not (
+                    IFieldSymbol { IsStatic: true, IsReadOnly: true }
+                    or IPropertySymbol { IsStatic: true, IsReadOnly: true }
+                )
+            || member.DeclaringSyntaxReferences.Length != 1
+            || member.ContainingType.StaticConstructors.Any(constructor =>
+                !constructor.DeclaringSyntaxReferences.IsEmpty
+            )
+        )
+            return null;
+
+        var declaration = member.DeclaringSyntaxReferences[0];
+        if (!compilation.ContainsSyntaxTree(declaration.SyntaxTree))
+            return null;
+
+        var initializer = declaration.GetSyntax(cancellationToken) switch
+        {
+            VariableDeclaratorSyntax field => field.Initializer?.Value,
+            PropertyDeclarationSyntax property => property.Initializer?.Value,
+            _ => null,
+        };
+
+        return initializer is null
+            ? null
+            : Unwrap(
+                compilation
+                    .GetSemanticModel(initializer.SyntaxTree)
+                    .GetOperation(initializer, cancellationToken)
+            );
     }
 
     public IAnonymousFunctionOperation? ResolveLambda(

@@ -16,8 +16,11 @@ internal sealed class ClientConfigurationResolver(
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions"
         );
+    private readonly INamedTypeSymbol? _clientFactory = symbols.Compilation.GetTypeByMetadataName(
+        "Grpc.Net.ClientFactory.GrpcClientFactory"
+    );
+    private readonly ReadOnlyMemberResolver _members = new(symbols);
     private readonly InjectedClientResolver _injectedClients = new(symbols);
-    private readonly LocalValueResolver _locals = symbols.Locals;
 
     public ClientConfiguration Resolve(GrpcCall call, CancellationToken cancellationToken)
     {
@@ -70,6 +73,24 @@ internal sealed class ClientConfigurationResolver(
 
         if (
             instance
+                is IInvocationOperation
+                {
+                    TargetMethod: { Name: "CreateClient", TypeArguments.Length: 1 } factory
+                } named
+            && GrpcSymbols.DerivesFrom(factory.ContainingType, _clientFactory)
+            && SymbolEqualityComparer.Default.Equals(
+                factory.TypeArguments[0],
+                call.Invocation.TargetMethod.ContainingType
+            )
+        )
+            return registrations.ResolveNamed(
+                call.Invocation.TargetMethod.ContainingType,
+                named.Arguments[0].Value,
+                cancellationToken
+            );
+
+        if (
+            instance
                 is not IObjectCreationOperation
                 {
                     Initializer: null,
@@ -103,7 +124,10 @@ internal sealed class ClientConfigurationResolver(
     private IOperation? ResolveReceiver(IOperation? operation, CancellationToken cancellationToken)
     {
         operation = UnwrapReceiver(operation);
-        return operation is null ? null : _locals.Resolve(operation, cancellationToken);
+        if (operation is null)
+            return null;
+
+        return _members.Follow(operation, cancellationToken);
     }
 
     private static IOperation? UnwrapReceiver(IOperation? operation)

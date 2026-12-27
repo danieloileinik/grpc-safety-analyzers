@@ -63,6 +63,29 @@ public sealed class DeadlineRuntimeTests
     }
 
     [Fact]
+    public async Task SingleNamedRegistrationServesInjectedClients()
+    {
+        // Arrange
+        using var transport = new CaptureTransport();
+        var services = new ServiceCollection();
+        services
+            .AddGrpcClient<Greeter.GreeterClient>(
+                "orders",
+                options => options.Address = new Uri("https://localhost")
+            )
+            .ConfigurePrimaryHttpMessageHandler(() => transport);
+        await using var provider = services.BuildServiceProvider();
+        var client = provider.GetRequiredService<Greeter.GreeterClient>();
+
+        // Act
+        using var call = client.SayHelloAsync(new HelloRequest());
+        await Assert.ThrowsAsync<RpcException>(() => call.ResponseAsync);
+
+        // Assert
+        Assert.Single(transport.Timeouts);
+    }
+
+    [Fact]
     public void ShiftingTheMissingParentDeadlineIsRejected()
     {
         // Arrange

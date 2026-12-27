@@ -150,7 +150,7 @@ internal sealed class GrpcMethodIdentityResolver(
             return null;
         var operation = _locals.Resolve(argument.Value, cancellationToken);
         if (operation is IFieldReferenceOperation field)
-            operation = ReadFieldInitializer(field.Field, cancellationToken) ?? operation;
+            operation = _locals.ReadStaticInitializer(field.Field, cancellationToken) ?? operation;
         if (
             operation is not IObjectCreationOperation { Initializer: null } creation
             || !GrpcSymbols.Is(creation.Type, symbols.Method)
@@ -170,33 +170,6 @@ internal sealed class GrpcMethodIdentityResolver(
     private string? ReadString(IOperation operation, CancellationToken cancellationToken)
     {
         operation = _locals.Resolve(operation, cancellationToken);
-        if (operation is IFieldReferenceOperation field)
-            operation = ReadFieldInitializer(field.Field, cancellationToken) ?? operation;
         return operation.ConstantValue is { HasValue: true, Value: string value } ? value : null;
-    }
-
-    private IOperation? ReadFieldInitializer(
-        IFieldSymbol field,
-        CancellationToken cancellationToken
-    )
-    {
-        if (
-            !field.IsStatic
-            || !field.IsReadOnly
-            || field.ContainingType.StaticConstructors.Any(constructor =>
-                !constructor.DeclaringSyntaxReferences.IsEmpty
-            )
-            || field.DeclaringSyntaxReferences.Length != 1
-            || !symbols.Compilation.ContainsSyntaxTree(
-                field.DeclaringSyntaxReferences[0].SyntaxTree
-            )
-            || field.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken)
-                is not VariableDeclaratorSyntax { Initializer.Value: { } initializer }
-        )
-            return null;
-        var model = symbols.Compilation.GetSemanticModel(initializer.SyntaxTree);
-        return model.GetOperation(initializer, cancellationToken) is { } value
-            ? LocalValueResolver.Unwrap(value)
-            : null;
     }
 }

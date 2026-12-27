@@ -48,7 +48,9 @@ internal sealed class RetryConfigurationAnalyzer(
             && invocation.TargetMethod.TypeArguments[0] is INamedTypeSymbol client
         )
         {
-            configuration = registrations.Resolve(client, context.CancellationToken).Retry;
+            configuration = registrations
+                .ResolveRegistration(invocation, client, context.CancellationToken)
+                .Retry;
         }
 
         if (configuration is null || configuration.MaxRetryAttempts is <= 1)

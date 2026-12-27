@@ -26,9 +26,10 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.GrpcClientServiceExtensions"
         );
-    private readonly ConcurrentDictionary<INamedTypeSymbol, ClientConfiguration> _clients = new(
-        SymbolEqualityComparer.Default
-    );
+    private readonly ConcurrentDictionary<
+        InvocationExpressionSyntax,
+        ClientConfiguration
+    > _clients = new();
     private readonly INamedTypeSymbol? _deadlinePropagationExtensions =
         symbols.Compilation.GetTypeByMetadataName(
             "Microsoft.Extensions.DependencyInjection.GrpcServerHttpClientBuilderExtensions"
@@ -70,9 +71,64 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
 
     public ClientConfiguration Resolve(INamedTypeSymbol client, CancellationToken cancellationToken)
     {
+        return Resolve(client, null, cancellationToken);
+    }
+
+    public ClientConfiguration ResolveNamed(
+        INamedTypeSymbol client,
+        IOperation name,
+        CancellationToken cancellationToken
+    )
+    {
+        return
+            _locals.Resolve(name, cancellationToken).ConstantValue
+                is { HasValue: true, Value: string value }
+            ? Resolve(client, value, cancellationToken)
+            : ClientConfiguration.Opaque;
+    }
+
+    public ClientConfiguration ResolveRegistration(
+        IInvocationOperation registration,
+        INamedTypeSymbol client,
+        CancellationToken cancellationToken
+    )
+    {
+        return ReadName(registration, client, cancellationToken) is { } name
+            ? Resolve(client, name, cancellationToken)
+            : ClientConfiguration.Opaque;
+    }
+
+    // An injected client uses its only registration, whatever name that registration has.
+    private ClientConfiguration Resolve(
+        INamedTypeSymbol client,
+        string? name,
+        CancellationToken cancellationToken
+    )
+    {
         if (_clientExtensions is null)
             return ClientConfiguration.Unresolved;
-        return _clients.GetOrAdd(client, type => FindRegistration(type, cancellationToken));
+
+        var map = GetIndex(cancellationToken);
+        if (map.HasGlobalConflict || map.Conflicts.Contains(client))
+            return ClientConfiguration.Opaque;
+
+        var matches = map
+            .Registrations.Where(item =>
+                SymbolEqualityComparer.Default.Equals(item.Client, client)
+                && (name is null || item.Name == name)
+            )
+            .Take(2)
+            .ToArray();
+
+        return matches.Length switch
+        {
+            0 => ClientConfiguration.Unresolved,
+            1 => _clients.GetOrAdd(
+                matches[0].Syntax,
+                syntax => ReadRegistration(syntax, cancellationToken)
+            ),
+            _ => ClientConfiguration.Opaque,
+        };
     }
 
     private RegistrationMap GetIndex(CancellationToken cancellationToken)
@@ -114,7 +170,11 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
                     && method.TypeArguments.Length == 1
                 )
                 {
-                    map.Add(method.TypeArguments[0], syntax);
+                    var client = method.TypeArguments[0];
+                    if (ReadName(call, client, cancellationToken) is { } name)
+                        map.Registrations.Add((client, name, syntax));
+                    else
+                        map.Conflicts.Add(client);
                 }
                 else if (
                     ConfiguresEveryClient(call, cancellationToken)
@@ -131,28 +191,37 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
         return map;
     }
 
-    private ClientConfiguration FindRegistration(
-        INamedTypeSymbol client,
+    // An unnamed client is registered under its short type name.
+    private string? ReadName(
+        IInvocationOperation registration,
+        ITypeSymbol client,
         CancellationToken cancellationToken
     )
     {
-        var map = GetIndex(cancellationToken);
-        if (map.HasGlobalConflict)
-            return ClientConfiguration.Opaque;
-        if (!map.Registrations.TryGetValue(client, out var syntax))
-            return ClientConfiguration.Unresolved;
+        var name = registration.Arguments.FirstOrDefault(argument =>
+            argument.Parameter?.Name is "name"
+        );
+
+        return name is null
+            ? client.Name
+            : _locals.Resolve(name.Value, cancellationToken).ConstantValue.Value as string;
+    }
+
+    private ClientConfiguration ReadRegistration(
+        InvocationExpressionSyntax syntax,
+        CancellationToken cancellationToken
+    )
+    {
         if (
-            syntax is null
-            || symbols
+            symbols
                 .Compilation.GetSemanticModel(syntax.SyntaxTree)
                 .GetOperation(syntax, cancellationToken)
-                is not IInvocationOperation registration
+            is not IInvocationOperation registration
         )
             return ClientConfiguration.Opaque;
 
         if (
             IsConditional(registration.Syntax, cancellationToken)
-            || registration.Arguments.Any(argument => argument.Parameter?.Name is "name")
             || !OnlyConfiguresAddress(registration, cancellationToken)
         )
             return ClientConfiguration.Opaque;
@@ -537,7 +606,7 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
             if (IsFactoryOptionsSetup(type))
                 return false;
 
-            map.Add(type, null);
+            map.Conflicts.Add(type);
         }
 
         return true;
@@ -603,15 +672,15 @@ internal sealed class ClientRegistrationIndex(GrpcSymbols symbols)
     // Build once per compilation. Only syntax and symbols are kept after the scan.
     private sealed class RegistrationMap
     {
-        public Dictionary<ITypeSymbol, InvocationExpressionSyntax?> Registrations { get; } =
-            new(SymbolEqualityComparer.Default);
-        public bool HasGlobalConflict { get; set; }
+        public List<(
+            ITypeSymbol Client,
+            string Name,
+            InvocationExpressionSyntax Syntax
+        )> Registrations { get; } = [];
 
-        public void Add(ITypeSymbol type, InvocationExpressionSyntax? registration)
-        {
-            // Null represents a duplicate or an explicit competing registration.
-            Registrations[type] = Registrations.ContainsKey(type) ? null : registration;
-        }
+        // An explicit descriptor competes with every registration of the same client.
+        public HashSet<ITypeSymbol> Conflicts { get; } = [with(SymbolEqualityComparer.Default)];
+        public bool HasGlobalConflict { get; set; }
     }
 
     private bool IsConditional(SyntaxNode syntax, CancellationToken cancellationToken) =>
